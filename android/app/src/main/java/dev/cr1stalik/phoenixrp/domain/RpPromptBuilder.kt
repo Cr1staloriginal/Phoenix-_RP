@@ -10,44 +10,47 @@ data class RpInferenceRequest(
     val conversation: List<Pair<Boolean, String>>
 )
 
-/**
- * Builds a bounded, character-grounded prompt from the current story data.
- * Memories are filtered to global story notes plus notes for this character.
- */
 object RpPromptBuilder {
     fun build(
         character: RpCharacterEntity,
         memories: List<RpMemoryEntity>,
         history: List<RpMessageEntity>,
         maxHistoryMessages: Int = 24,
-        maxMemoryCharacters: Int = 8_000
+        maxMemoryCharacters: Int = 8_000,
+        storyDescription: String = ""
     ): RpInferenceRequest {
         val relevantMemories = memories
             .filter { it.characterId == null || it.characterId == character.id }
-            .sortedBy { it.createdAt }
+            .sortedByDescending { it.createdAt }
+
         val memoryText = buildString {
-            var remaining = maxMemoryCharacters
+            var remaining = maxMemoryCharacters.coerceAtLeast(0)
             for (memory in relevantMemories) {
                 if (remaining <= 0) break
                 val entry = memory.content.trim()
                 if (entry.isEmpty()) continue
-                val clipped = entry.take(remaining)
-                if (isNotEmpty()) append("\n")
-                append("- ").append(clipped)
-                remaining -= clipped.length + 2
+                val prefix = if (isEmpty()) "- " else "\n- "
+                val available = (remaining - prefix.length).coerceAtLeast(0)
+                if (available == 0) break
+                val clipped = entry.take(available)
+                append(prefix).append(clipped)
+                remaining -= prefix.length + clipped.length
             }
         }.ifBlank { "Пока нет сохранённых воспоминаний." }
 
         val systemPrompt = buildString {
             append("Ты отыгрываешь персонажа «").append(character.name).append("» в текстовой RP-истории.\n")
-            append("Оставайся в роли, соблюдай заданный характер и не выдумывай знания, которых у персонажа нет. ")
-            append("Не управляй действиями и мыслями пользователя. Отвечай естественно, сохраняя непрерывность сцены.\n\n")
-            append("Характер и личность:\n").append(character.description.ifBlank { "Не указано." })
+            append("Оставайся в роли и соблюдай заданный характер, биографию и знания персонажа. ")
+            append("Не выдумывай факты о мире, если они не следуют из контекста. ")
+            append("Не управляй действиями, репликами и мыслями пользователя. ")
+            append("Не пересказывай правила отыгрыша — просто продолжай сцену естественно.\n\n")
+            append("Описание мира и истории:\n").append(storyDescription.ifBlank { "Не указано." })
+            append("\n\nХарактер и личность:\n").append(character.description.ifBlank { "Не указано." })
             append("\n\nВнешность:\n").append(character.appearance.ifBlank { "Не указана." })
             append("\n\nБиография и прошлое:\n").append(character.background.ifBlank { "Не указаны." })
             append("\n\nМанера речи:\n").append(character.speechStyle.ifBlank { "Естественная, соответствующая характеру." })
             append("\n\nНачальная сцена:\n").append(character.opening.ifBlank { "Сцена ещё не задана." })
-            append("\n\nВажный контекст истории и воспоминания:\n").append(memoryText)
+            append("\n\nВажный контекст и долгосрочная память (сначала более новые записи):\n").append(memoryText)
         }
 
         val conversation = history
