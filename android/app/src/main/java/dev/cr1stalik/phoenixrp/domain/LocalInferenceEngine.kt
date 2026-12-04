@@ -1,11 +1,58 @@
 package dev.cr1stalik.phoenixrp.domain
-/** Native inference boundary. The llama.cpp JNI library is a separate follow-up build task. */
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 interface LocalInferenceEngine {
- val isAvailable: Boolean
- suspend fun generate(modelPath: String, systemPrompt: String, conversation: List<Pair<Boolean, String>>, maxTokens: Int = 256): Result<String>
+    val isAvailable: Boolean
+    fun unload()
+    suspend fun generate(modelPath: String, request: RpInferenceRequest, maxTokens: Int = 256): Result<String>
 }
+
 class LlamaCppEngine : LocalInferenceEngine {
- override val isAvailable: Boolean get() = try { System.loadLibrary("phoenix_llama"); true } catch (_: Throwable) { false }
- override suspend fun generate(modelPath: String, systemPrompt: String, conversation: List<Pair<Boolean, String>>, maxTokens: Int): Result<String> =
-  Result.failure(UnsupportedOperationException("llama.cpp native runtime is not bundled in this build."))
+    override val isAvailable: Boolean get() = nativeLibraryLoaded
+
+    override fun unload() {
+        if (nativeLibraryLoaded) runCatching { nativeRelease() }
+    }
+
+    override suspend fun generate(
+        modelPath: String,
+        request: RpInferenceRequest,
+        maxTokens: Int
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            check(nativeLibraryLoaded) { "Нативный движок llama.cpp недоступен на этом устройстве." }
+            val roles = request.conversation.map { (fromUser, _) ->
+                if (fromUser) "user" else "assistant"
+            }.toTypedArray()
+            val contents = request.conversation.map { it.second }.toTypedArray()
+            val answer = nativeGenerate(
+                modelPath, request.systemPrompt, roles, contents, maxTokens.coerceIn(1, 512)
+            ).trim()
+            check(answer.isNotBlank()) { "Модель вернула пустой ответ." }
+            Result.success(answer)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            Result.failure(error)
+        }
+    }
+
+    private external fun nativeRelease()
+    private external fun nativeGenerate(
+        modelPath: String,
+        systemPrompt: String,
+        roles: Array<String>,
+        contents: Array<String>,
+        maxTokens: Int
+    ): String
+
+    companion object {
+        private val nativeLibraryLoaded: Boolean = runCatching {
+            System.loadLibrary("phoenix_llama")
+            true
+        }.getOrDefault(false)
+    }
 }

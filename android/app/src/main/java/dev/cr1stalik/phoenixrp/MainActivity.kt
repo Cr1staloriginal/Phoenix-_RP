@@ -28,6 +28,8 @@ import dev.cr1stalik.phoenixrp.domain.CharacterJsonExporter
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val Ink = androidx.compose.ui.graphics.Color(0xFF171923)
 private val Violet = androidx.compose.ui.graphics.Color(0xFF7866D8)
@@ -73,6 +75,8 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
     val context = LocalContext.current
     val stories by vm.stories.collectAsStateWithLifecycle()
     val models by vm.models.collectAsStateWithLifecycle()
+    val activeModelId by vm.activeModelId.collectAsStateWithLifecycle()
+    val appScope = rememberCoroutineScope()
     var storyId by rememberSaveable { mutableStateOf("default") }
     var screen by rememberSaveable { mutableStateOf("stories") }
     var activeCharacter by remember { mutableStateOf<RpCharacterEntity?>(null) }
@@ -99,16 +103,31 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
         }
     }
     val openModel = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) runCatching {
-            val dir = File(context.filesDir, "models").apply { mkdirs() }
-            val name = "model_${System.currentTimeMillis()}.gguf"
-            val file = File(dir, name)
-            context.contentResolver.openInputStream(uri)?.use { input -> file.outputStream().use(input::copyTo) }
-                ?: error("Не удалось прочитать файл")
-            val info = GgufModelInspector.inspect(file)
-            if (!info.isGguf) { file.delete(); error(info.warning ?: "Неверный GGUF") }
-            vm.addModel(LocalModelEntity(UUID.randomUUID().toString(), name, file.absolutePath, info.sizeBytes))
-        }.onFailure { android.widget.Toast.makeText(context, it.message ?: "Ошибка импорта", android.widget.Toast.LENGTH_LONG).show() }
+        if (uri != null) appScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val dir = File(context.filesDir, "models").apply { mkdirs() }
+                    val name = "model_${System.currentTimeMillis()}.gguf"
+                    val file = File(dir, name)
+                    try {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            file.outputStream().use { output -> input.copyTo(output) }
+                        } ?: error("Не удалось прочитать файл")
+                        val info = GgufModelInspector.inspect(file)
+                        if (!info.isGguf) error(info.warning ?: "Файл не является корректной GGUF-моделью.")
+                        LocalModelEntity(UUID.randomUUID().toString(), name, file.absolutePath, info.sizeBytes)
+                    } catch (error: Throwable) {
+                        file.delete()
+                        throw error
+                    }
+                }
+            }.onSuccess { model ->
+                vm.addModel(model)
+                android.widget.Toast.makeText(context, "Модель импортирована и выбрана активной.", android.widget.Toast.LENGTH_LONG).show()
+            }.onFailure {
+                android.widget.Toast.makeText(context, it.message ?: "Ошибка импорта", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -120,7 +139,7 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (screen == "chat" && activeCharacter != null) {
-                    ChatScreen(activeCharacter!!, vm, onBack = { screen = "characters" })
+                    ChatScreen(activeCharacter!!, vm, activeModelName = models.firstOrNull { it.id == activeModelId }?.name, onBack = { screen = "characters" })
                 } else {
                     Header(onTheme = LocalThemeToggle.current)
                     when (screen) {
@@ -146,7 +165,13 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
                             },
                             onBack = { screen = "characters" }
                         )
-                        "models" -> ModelsScreen(models, onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) }, onDelete = vm::deleteModel)
+                        "models" -> ModelsScreen(
+                            models,
+                            activeModelId = activeModelId,
+                            onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
+                            onSelect = vm::setActiveModel,
+                            onDelete = vm::deleteModel
+                        )
                         "memory" -> MemoryScreen(storyId, vm)
                         "fandom" -> FandomScreen(storyId, vm)
                     }
@@ -281,49 +306,112 @@ private fun CharacterEditor(character: RpCharacterEntity?, onSave: (String, Stri
 }
 
 @Composable
-private fun ChatScreen(character: RpCharacterEntity, vm: PhoenixViewModel, onBack: () -> Unit) {
+private fun ChatScreen(
+    character: RpCharacterEntity,
+    vm: PhoenixViewModel,
+    activeModelName: String?,
+    onBack: () -> Unit
+) {
     val messages by vm.messages(character.id).collectAsStateWithLifecycle(emptyList())
+    val generation by vm.generationState(character.id).collectAsStateWithLifecycle(ChatGenerationState())
     var draft by remember { mutableStateOf("") }
+
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(character.name, style = MaterialTheme.typography.titleLarge)
-                Text("Демо-режим: ИИ-модель ещё не подключена", color = Muted, style = MaterialTheme.typography.labelSmall)
+                Text(
+                    activeModelName?.let { "Локальная модель: $it" } ?: "Модель не выбрана · открой раздел «Модели»",
+                    color = Muted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                if (activeModelName == null) {
+                    Text("Чтобы начать RP, вернись назад и импортируй GGUF в разделе «Модели».", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                }
             }
             TextButton(onClick = onBack) { Text("Назад") }
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(messages, key = { it.id }) { msg ->
-                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)) {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface
+                    )
+                ) {
                     Column(Modifier.padding(12.dp)) {
                         Text(if (msg.fromUser) "Ты" else character.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Text(msg.text)
                     }
                 }
             }
+            if (generation.isGenerating) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text("Персонаж обдумывает ответ…", color = Muted)
+                    }
+                }
+            }
         }
-        OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth(), label = { Text("Сообщение") }, maxLines = 4)
-        Button(onClick = { vm.sendMessage(character, draft); draft = "" }, enabled = draft.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Отправить") }
+        generation.error?.let { error ->
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+        OutlinedTextField(
+            draft, { draft = it }, Modifier.fillMaxWidth(),
+            label = { Text("Сообщение") }, maxLines = 4,
+            enabled = !generation.isGenerating
+        )
+        Button(
+            onClick = { vm.sendMessage(character, draft); draft = "" },
+            enabled = draft.isNotBlank() && activeModelName != null && !generation.isGenerating,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (generation.isGenerating) "Генерация…" else "Отправить")
+        }
     }
 }
 
 @Composable
-private fun ModelsScreen(models: List<LocalModelEntity>, onImport: () -> Unit, onDelete: (LocalModelEntity) -> Unit) {
+private fun ModelsScreen(
+    models: List<LocalModelEntity>,
+    activeModelId: String?,
+    onImport: () -> Unit,
+    onSelect: (String) -> Unit,
+    onDelete: (LocalModelEntity) -> Unit
+) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Локальные GGUF-модели", style = MaterialTheme.typography.headlineSmall)
-        Text("Файлы копируются в приватное хранилище приложения. Большие модели могут не поместиться в память устройства.", color = Muted)
+        Text(
+            "Phoenix RP запускает выбранную модель локально на устройстве через llama.cpp. Скорость зависит от размера модели и памяти телефона.",
+            color = Muted
+        )
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать GGUF") }
         if (models.isEmpty()) Text("Модели ещё не добавлены.", color = Muted)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(models, key = { it.id }) { model ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(model.name, style = MaterialTheme.typography.titleSmall)
-                            Text(String.format("%.2f GB", model.sizeBytes / 1_000_000_000.0), color = Muted)
-                            Text("Импортирована · запуск появится после интеграции llama.cpp", color = Muted, style = MaterialTheme.typography.labelSmall)
+                val selected = model.id == activeModelId
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(model.name, style = MaterialTheme.typography.titleSmall)
+                        Text(String.format("%.2f GB", model.sizeBytes / 1_000_000_000.0), color = Muted)
+                        Text(if (selected) "Активная модель" else "Импортирована", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!selected) {
+                                Button(onClick = { onSelect(model.id) }, modifier = Modifier.weight(1f)) { Text("Выбрать") }
+                            } else {
+                                Text("Выбрана", Modifier.weight(1f).align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.primary)
+                            }
+                            TextButton(onClick = { onDelete(model) }) { Text("Удалить") }
                         }
-                        TextButton(onClick = { onDelete(model) }) { Text("Удалить") }
                     }
                 }
             }

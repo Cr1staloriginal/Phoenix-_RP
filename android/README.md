@@ -1,24 +1,46 @@
-# Phoenix RP Android
-Native Android client built with Kotlin, Jetpack Compose and Room.
+# Phoenix RP для Android
 
-## Implemented foundation
-- Independent RP stories with story-scoped character storage.
-- Extended character editor: personality, appearance, background, speech style and opening scene.
-- JSON character import from a pasted object or array, plus JSON file export with all editable character fields.
-- Room v1 → v2 migration preserving existing characters and conversations.
-- Persistent local memory/reference notes, separated by story, with individual note deletion.
-- Story and character deletion cleans up associated conversations and memory records.
-- GGUF file import into app-private storage, file-header validation and local model catalogue.
-- Persistent light/dark theme preference.
-- Responsive Compose layout with safe drawing insets for system bars and display cutouts, plus a readable max content width on tablets/wide screens.
-- Fandom article import from standard `*.fandom.com/wiki/...` links via the MediaWiki API, with manual text fallback and source URL attribution.
+Нативное Android-приложение на Kotlin, Jetpack Compose и Room. Android-клиент находится в `android/`, Telegram-бот — отдельно в `bot/`.
 
-## Important limitations
-- llama.cpp is **not yet bundled**. LocalInferenceEngine/LlamaCppEngine currently define an integration boundary only; the chat still uses the deterministic demo ReplyComposer.
-- GGUF files can be imported and catalogued, but cannot yet be loaded for inference.
-- Memory notes are stored locally but are not yet automatically retrieved and injected into the model prompt.
-- Fandom URL import supports standard HTTPS `*.fandom.com` article pages through the MediaWiki API. Some custom wiki configurations may require manual text import.
-- Character JSON import is available through pasted JSON; JSON export is available through the Android document picker. File-picker based JSON import remains future work.
+## Реализовано
 
-## Build
-Use the repository GitHub Actions workflow. Persistent release signing requires PHOENIX_KEYSTORE_BASE64, PHOENIX_KEY_ALIAS, PHOENIX_KEYSTORE_PASSWORD and PHOENIX_KEY_PASSWORD GitHub Actions secrets. Never commit a keystore.
+- Независимые RP-истории с отдельными персонажами и диалогами.
+- Редактор персонажа: характер, внешность, биография, манера речи и начальная сцена.
+- Импорт персонажей из JSON (вставка текста или выбор файла) и экспорт в JSON.
+- Миграция Room v1 → v2 с сохранением старых персонажей и диалогов.
+- Локальные заметки памяти, привязанные к истории или персонажу.
+- Подстановка описания мира, профиля персонажа, релевантных заметок памяти и последних сообщений в контекст генерации.
+- Для ограниченного объёма памяти приоритет отдан более новым заметкам.
+- Импорт статей Fandom через MediaWiki API и ручная вставка текста с сохранением ссылки на источник.
+- Импорт GGUF в приватное хранилище приложения, проверка сигнатуры, версии и базовых полей заголовка.
+- Выбор активной GGUF-модели с сохранением выбора между запусками.
+- Подключён слой локальной генерации через JNI и llama.cpp; сборка нативной библиотеки включена в Android Gradle build.
+- Чат передаёт контекст персонажа и историю в локальный движок, а ошибки загрузки и генерации показывает в интерфейсе.
+- Тёмная и светлая темы, адаптация под системные отступы и широкие экраны.
+
+## Текущие технические границы
+
+- Нативная сборка настроена для `arm64-v8a`. На устройствах с другой ABI локальная библиотека не загрузится.
+- Используется CPU-режим llama.cpp, контекст ограничен 2048 токенами, длина ответа — до 256 токенов. Производительность зависит от модели, квантования, процессора и доступной оперативной памяти.
+- Модели не скачиваются автоматически: пользователь импортирует совместимый GGUF-файл.
+- Поддержка шаблонов чата зависит от метаданных конкретной GGUF-модели. Модели с неподдерживаемым шаблоном вернут понятную ошибку.
+- Заметки и импортированный лор добавляются в контекст автоматически, но автоматическое извлечение новых воспоминаний из каждого диалога пока не реализовано.
+- Облачный провайдер ИИ пока не подключён.
+- Импорт Fandom рассчитан на стандартные HTTPS-ссылки `*.fandom.com/wiki/...`; для нестандартных вики остаётся ручная вставка текста.
+
+## Сборка
+
+GitHub Actions выполняет `gradle testDebugUnitTest` и `gradle assembleDebug`, собирая APK для `arm64-v8a`. Для нативной части workflow устанавливает Android NDK `27.2.12479018` и CMake `3.22.1`. CMake загружает зафиксированную версию llama.cpp во время сборки.
+
+Для установки обновления поверх ранее установленной версии нужна подпись тем же ключом. Для постоянной release-подписи настрой секреты GitHub Actions:
+
+- `PHOENIX_KEYSTORE_BASE64`
+- `PHOENIX_KEY_ALIAS`
+- `PHOENIX_KEYSTORE_PASSWORD`
+- `PHOENIX_KEY_PASSWORD`
+
+Не добавляй keystore и пароли в репозиторий.
+
+## Сторонние компоненты
+
+Нативный движок использует llama.cpp. Условия лицензии и уведомления о стороннем коде указаны в `src/main/cpp/THIRD_PARTY_NOTICES.md`.
