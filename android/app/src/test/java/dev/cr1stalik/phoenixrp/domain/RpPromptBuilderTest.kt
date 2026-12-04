@@ -17,7 +17,7 @@ class RpPromptBuilderTest {
     )
 
     @Test
-    fun includesCharacterProfileAndRelevantMemories() {
+    fun includesCharacterProfileStoryLoreAndRelevantMemories() {
         val request = RpPromptBuilder.build(
             character,
             listOf(
@@ -25,9 +25,10 @@ class RpPromptBuilderTest {
                 RpMemoryEntity("own", "story", "fox", "Лис обещал помочь", createdAt = 2),
                 RpMemoryEntity("other", "story", "cat", "Секрет другого героя", createdAt = 3)
             ),
-            emptyList()
+            emptyList(),
+            storyDescription = "Мир, в котором магия запрещена."
         )
-
+        assertTrue(request.systemPrompt.contains("Мир, в котором магия запрещена."))
         assertTrue(request.systemPrompt.contains("Осторожный и добрый"))
         assertTrue(request.systemPrompt.contains("Рыжий мех"))
         assertTrue(request.systemPrompt.contains("Пользователь любит чай"))
@@ -41,7 +42,6 @@ class RpPromptBuilderTest {
             RpMessageEntity("m$it", "fox", it % 2 == 0, "message-$it", createdAt = it.toLong())
         }
         val request = RpPromptBuilder.build(character, emptyList(), history, maxHistoryMessages = 2)
-
         assertEquals(listOf(false to "message-3", true to "message-4"), request.conversation)
     }
 
@@ -54,5 +54,20 @@ class RpPromptBuilderTest {
             maxMemoryCharacters = 20
         )
         assertTrue(request.systemPrompt.length < 1_000)
+    }
+
+    @Test
+    fun newerMemoriesAreKeptWhenMemoryBudgetIsLimited() {
+        val request = RpPromptBuilder.build(
+            character,
+            listOf(
+                RpMemoryEntity("old", "story", null, "СТАРАЯ ЗАПИСЬ", createdAt = 1),
+                RpMemoryEntity("new", "story", null, "НОВАЯ ЗАПИСЬ", createdAt = 2)
+            ),
+            emptyList(),
+            maxMemoryCharacters = 20
+        )
+        assertTrue(request.systemPrompt.contains("НОВАЯ ЗАПИСЬ"))
+        assertFalse(request.systemPrompt.contains("СТАРАЯ ЗАПИСЬ"))
     }
 }
