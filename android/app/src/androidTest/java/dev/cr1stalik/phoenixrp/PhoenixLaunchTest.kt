@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.cr1stalik.phoenixrp.domain.LlamaCppEngine
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,6 +15,11 @@ import org.junit.runner.RunWith
 class PhoenixLaunchTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun nativeLlamaRuntimeLoadsOnAndroid() {
+        assertTrue("Phoenix llama.cpp native library should load for this ABI", LlamaCppEngine().isAvailable)
+    }
 
     @Test
     fun mainLibraryAndThemeSettingsAreReachable() {
