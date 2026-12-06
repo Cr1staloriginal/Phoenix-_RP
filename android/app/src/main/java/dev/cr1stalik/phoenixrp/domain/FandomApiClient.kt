@@ -143,10 +143,28 @@ object FandomCharacterParser {
         )
     }
 
-    private fun String.cleanSection(): String = replace(Regex("\\[\\[([^\\]|]+)(?:\\|([^]]+))?]]")) {
-        it.groups[2]?.value ?: it.groups[1]?.value.orEmpty()
-    }.replace(Regex("\\[([^]]+)]")) { it.groupValues[1] }
-        .replace(Regex("\\{\\{[^{}]*}}"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun String.cleanSection(): String {
+        var cleaned = replace(Regex("(?s)<!--.*?-->"), " ")
+            .replace(Regex("(?is)<ref[^>]*>.*?</ref>"), " ")
+            .replace(Regex("(?is)<ref[^>]*/>"), " ")
+            .replace(Regex("(?is)<br\\s*/?>"), "\n")
+            .replace(Regex("(?is)</?(?:div|p|span|small|big|blockquote|ul|ol|li)[^>]*>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+        repeat(3) {
+            cleaned = cleaned.replace(Regex("\\{\\{[^{}]*}}"), " ")
+        }
+        cleaned = cleaned
+            .replace(Regex("\\[\\[([^\\]|]+)(?:\\|([^]]+))?]]")) {
+                it.groups[2]?.value ?: it.groups[1]?.value.orEmpty()
+            }
+            .replace(Regex("\\[(?:https?://)?[^ ]+ ([^]]+)]"), "$1")
+            .replace("'''", "")
+            .replace("''", "")
+            .replace(Regex("(?m)^\\s*(?:\\[\\[)?(?:Category|Категория):[^\\n]*$"), "")
+            .replace(Regex("(?m)^\\s*[*#;:]+\\s*"), "")
+        return cleaned.replace(Regex("[ \\t]+"), " ")
+            .replace(Regex(" *\\n *"), "\n")
+            .replace(Regex("\\n{3,}"), "\n\n")
+            .trim()
+    }
 }
