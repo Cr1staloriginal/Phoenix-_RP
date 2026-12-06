@@ -24,6 +24,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cr1stalik.phoenixrp.data.*
 import dev.cr1stalik.phoenixrp.domain.GgufModelInspector
 import dev.cr1stalik.phoenixrp.domain.FandomTextImporter
+import dev.cr1stalik.phoenixrp.domain.FandomApiClient
+import dev.cr1stalik.phoenixrp.domain.FandomCharacterParser
+import dev.cr1stalik.phoenixrp.domain.FandomSearchResult
+import dev.cr1stalik.phoenixrp.domain.ImportedReference
 import dev.cr1stalik.phoenixrp.domain.CharacterJsonExporter
 import java.io.File
 import java.util.UUID
@@ -48,26 +52,84 @@ private fun PhoenixTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("phoenix_ui", android.content.Context.MODE_PRIVATE) }
     var dark by rememberSaveable { mutableStateOf(preferences.getBoolean("dark_theme", true)) }
+    var accent by rememberSaveable { mutableStateOf(preferences.getString("accent", "violet") ?: "violet") }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val accentColor = when (accent) {
+        "blue" -> androidx.compose.ui.graphics.Color(0xFF5795E8)
+        "emerald" -> androidx.compose.ui.graphics.Color(0xFF36A889)
+        "rose" -> androidx.compose.ui.graphics.Color(0xFFE477A0)
+        "amber" -> androidx.compose.ui.graphics.Color(0xFFE0A13B)
+        else -> androidx.compose.ui.graphics.Color(0xFF9A83F5)
+    }
+    val secondaryColor = when (accent) {
+        "blue" -> androidx.compose.ui.graphics.Color(0xFF8FC5F4)
+        "emerald" -> androidx.compose.ui.graphics.Color(0xFF8BD7BD)
+        "rose" -> androidx.compose.ui.graphics.Color(0xFFF0ABC1)
+        "amber" -> androidx.compose.ui.graphics.Color(0xFFF1CB83)
+        else -> androidx.compose.ui.graphics.Color(0xFFB5A6FF)
+    }
     val colors = if (dark) darkColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFFB5A6FF),
-        secondary = androidx.compose.ui.graphics.Color(0xFF9CB9F5),
+        primary = accentColor,
+        secondary = secondaryColor,
         background = androidx.compose.ui.graphics.Color(0xFF101116),
         surface = androidx.compose.ui.graphics.Color(0xFF1A1D26),
+        surfaceVariant = androidx.compose.ui.graphics.Color(0xFF252936),
         onBackground = androidx.compose.ui.graphics.Color(0xFFF1F0F7),
         onSurface = androidx.compose.ui.graphics.Color(0xFFF1F0F7)
     ) else lightColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFF6250B5),
-        secondary = androidx.compose.ui.graphics.Color(0xFF496A9C),
+        primary = accentColor,
+        secondary = secondaryColor,
         background = androidx.compose.ui.graphics.Color(0xFFF6F5FA),
         surface = androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+        surfaceVariant = androidx.compose.ui.graphics.Color(0xFFECEAF3),
         onBackground = androidx.compose.ui.graphics.Color(0xFF20212A),
         onSurface = androidx.compose.ui.graphics.Color(0xFF20212A)
     )
+
     MaterialTheme(colorScheme = colors) {
-        CompositionLocalProvider(LocalThemeToggle provides { dark = !dark; preferences.edit().putBoolean("dark_theme", dark).apply() }) { content() }
+        CompositionLocalProvider(LocalThemeToggle provides { showSettings = true }) { content() }
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Оформление Phoenix RP") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Режим приложения", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = dark,
+                                onClick = { dark = true; preferences.edit().putBoolean("dark_theme", true).apply() },
+                                label = { Text("Тёмная") }
+                            )
+                            FilterChip(
+                                selected = !dark,
+                                onClick = { dark = false; preferences.edit().putBoolean("dark_theme", false).apply() },
+                                label = { Text("Светлая") }
+                            )
+                        }
+                        Text("Акцентный цвет", style = MaterialTheme.typography.labelLarge)
+                        listOf(
+                            listOf("violet" to "Фиолетовый", "blue" to "Синий", "emerald" to "Изумрудный"),
+                            listOf("rose" to "Розовый", "amber" to "Янтарный")
+                        ).forEach { group ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                group.forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = accent == key,
+                                        onClick = { accent = key; preferences.edit().putString("accent", key).apply() },
+                                        label = { Text(label, maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Готово") } }
+            )
+        }
     }
 }
-
 private val LocalThemeToggle = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
@@ -445,50 +507,152 @@ private fun MemoryScreen(storyId: String, vm: PhoenixViewModel) {
 
 @Composable
 private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var article by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var wikiUrl by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var articleUrl by rememberSaveable { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<FandomSearchResult>>(emptyList()) }
+    var loadedArticle by remember { mutableStateOf<ImportedReference?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isSearching by remember { mutableStateOf(false) }
+    var isLoadingArticle by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text("Импорт Fandom", style = MaterialTheme.typography.headlineSmall)
-        Text("Вставь ссылку на статью — Phoenix RP попробует загрузить её текст через MediaWiki API. Также можно вставить текст вручную.", color = Muted)
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название статьи (необязательно)") }, singleLine = true)
-        OutlinedTextField(url, { url = it; error = null }, Modifier.fillMaxWidth(), label = { Text("URL Fandom") }, singleLine = true)
-        OutlinedButton(
-            onClick = {
-                isLoading = true
-                error = null
-                scope.launch {
-                    FandomTextImporter.fetchFromUrl(url).onSuccess {
-                        title = it.title
-                        url = it.sourceUrl
-                        article = it.text
-                    }.onFailure { error = it.message ?: "Не удалось загрузить статью." }
-                    isLoading = false
-                }
-            },
-            enabled = url.isNotBlank() && !isLoading,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text("Загрузить статью по ссылке")
-        }
-        OutlinedTextField(article, { article = it }, Modifier.weight(1f).fillMaxWidth(), label = { Text("Текст статьи") }, minLines = 5)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    fun showError(message: String) {
+        error = message
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Импорт из Fandom", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "Найди героя в нужной вселенной или вставь прямую ссылку на статью. Phoenix RP подготовит карточку, которую можно будет отредактировать.",
+            color = Muted,
+            style = MaterialTheme.typography.bodySmall
+        )
+        OutlinedTextField(
+            wikiUrl, { wikiUrl = it; error = null },
+            Modifier.fillMaxWidth(),
+            label = { Text("Адрес wiki, например https://название.fandom.com") },
+            singleLine = true
+        )
+        OutlinedTextField(
+            query, { query = it; error = null },
+            Modifier.fillMaxWidth(),
+            label = { Text("Имя персонажа для поиска") },
+            singleLine = true
+        )
         Button(
             onClick = {
-                FandomTextImporter.fromPastedText(title, url, article)
-                    .onSuccess {
-                        vm.addMemory(storyId, null, "${it.title}\nИсточник: ${it.sourceUrl}\n${it.text}", "fandom")
-                        title = ""; url = ""; article = ""; error = null
-                    }
-                    .onFailure { error = it.message }
+                isSearching = true
+                error = null
+                results = emptyList()
+                scope.launch {
+                    FandomApiClient.search(wikiUrl, query).fold(
+                        onSuccess = { found ->
+                            results = found
+                            if (found.isEmpty()) showError("По этому запросу ничего не найдено.")
+                        },
+                        onFailure = { showError(it.message ?: "Не удалось выполнить поиск.") }
+                    )
+                    isSearching = false
+                }
             },
-            enabled = article.isNotBlank() && !isLoading,
+            enabled = wikiUrl.isNotBlank() && query.trim().length >= 2 && !isSearching,
             modifier = Modifier.fillMaxWidth()
-        ) { Text("Сохранить в память истории") }
+        ) {
+            if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text("Найти персонажа")
+        }
+        OutlinedTextField(
+            articleUrl, { articleUrl = it; error = null },
+            Modifier.fillMaxWidth(),
+            label = { Text("Или прямая ссылка на статью") },
+            singleLine = true
+        )
+        OutlinedButton(
+            onClick = {
+                isLoadingArticle = true
+                error = null
+                scope.launch {
+                    FandomTextImporter.fetchFromUrl(articleUrl).fold(
+                        onSuccess = { loadedArticle = it; articleUrl = it.sourceUrl },
+                        onFailure = { showError(it.message ?: "Не удалось загрузить статью.") }
+                    )
+                    isLoadingArticle = false
+                }
+            },
+            enabled = articleUrl.isNotBlank() && !isLoadingArticle,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (isLoadingArticle) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Text("Загрузить по ссылке")
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            if (results.isNotEmpty()) {
+                item { Text("Результаты поиска", style = MaterialTheme.typography.titleMedium) }
+                items(results, key = { it.pageUrl }) { result ->
+                    Card(
+                        Modifier.fillMaxWidth().clickable(enabled = !isLoadingArticle) {
+                            isLoadingArticle = true
+                            error = null
+                            articleUrl = result.pageUrl
+                            scope.launch {
+                                FandomTextImporter.fetchFromUrl(result.pageUrl).fold(
+                                    onSuccess = { loadedArticle = it },
+                                    onFailure = { showError(it.message ?: "Не удалось загрузить статью.") }
+                                )
+                                isLoadingArticle = false
+                            }
+                        }
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(result.title, style = MaterialTheme.typography.titleSmall)
+                            if (result.snippet.isNotBlank()) Text(result.snippet, color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Нажми, чтобы импортировать статью", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            loadedArticle?.let { article ->
+                val draft = runCatching { FandomCharacterParser.parse(article) }.getOrNull()
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("Статья загружена", style = MaterialTheme.typography.titleMedium)
+                            Text(article.title, style = MaterialTheme.typography.titleLarge)
+                            Text("Из статьи извлечено: ${article.text.length} символов", color = Muted)
+                            draft?.let {
+                                Text("Характер и описание", style = MaterialTheme.typography.labelLarge)
+                                Text(it.description.take(700), maxLines = 7)
+                                if (it.appearance.isNotBlank()) {
+                                    Text("Внешность", style = MaterialTheme.typography.labelLarge)
+                                    Text(it.appearance.take(300), maxLines = 4)
+                                }
+                                Text("Источник: ${it.sourceUrl}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                                Button(
+                                    onClick = {
+                                        vm.importFandomCharacter(storyId, it) { success, message ->
+                                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                            if (success) {
+                                                loadedArticle = null
+                                                results = emptyList()
+                                                query = ""
+                                                articleUrl = ""
+                                            } else showError(message)
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Создать карточку персонажа") }
+                            } ?: Text("Не удалось разобрать статью. Проверь ссылку и попробуй другую страницу.", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
