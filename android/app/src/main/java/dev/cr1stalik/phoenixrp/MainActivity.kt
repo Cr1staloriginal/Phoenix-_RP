@@ -575,67 +575,112 @@ private fun ChatScreen(
 ) {
     val messages by vm.messages(character.id).collectAsStateWithLifecycle(emptyList())
     val generation by vm.generationState(character.id).collectAsStateWithLifecycle(ChatGenerationState())
-    var draft by remember { mutableStateOf("") }
+    var draft by rememberSaveable(character.id) { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(character.name, style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(character.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    activeModelName?.let { "Локальная модель: $it" } ?: "Модель не выбрана · открой раздел «Модели»",
-                    color = Muted,
+                    activeModelName?.let { "●  $it" } ?: "Модель не выбрана",
+                    color = if (activeModelName == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall
                 )
-                if (activeModelName == null) {
-                    Text("Чтобы начать RP, вернись назад и импортируй GGUF в разделе «Модели».", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = onBack) { Text("← Назад") }
+        }
+        if (activeModelName == null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(
+                    "Чтобы начать диалог, сначала добавь GGUF-модель в разделе «Модели».",
+                    Modifier.padding(12.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = PaddingValues(vertical = 5.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    EmptyState("Начни разговор", "Напиши первое сообщение — персонаж ответит с учётом своей карточки и истории.")
                 }
             }
-            TextButton(onClick = onBack) { Text("Назад") }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(messages, key = { it.id }) { msg ->
-                Card(
+                Row(
                     Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface
-                    )
+                    horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(if (msg.fromUser) "Ты" else character.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(msg.text)
+                    Card(
+                        Modifier.widthIn(max = 320.dp),
+                        shape = RoundedCornerShape(
+                            topStart = 20.dp,
+                            topEnd = 20.dp,
+                            bottomStart = if (msg.fromUser) 20.dp else 5.dp,
+                            bottomEnd = if (msg.fromUser) 5.dp else 20.dp
+                        ),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                if (msg.fromUser) "Ты" else character.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
             if (generation.isGenerating) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Персонаж обдумывает ответ…", color = Muted)
+                        Text("Персонаж пишет ответ…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
         generation.error?.let { error ->
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
             }
         }
-        OutlinedTextField(
-            draft, { draft = it }, Modifier.fillMaxWidth(),
-            label = { Text("Сообщение") }, maxLines = 4,
-            enabled = !generation.isGenerating
-        )
-        Button(
-            onClick = { vm.sendMessage(character, draft); draft = "" },
-            enabled = draft.isNotBlank() && activeModelName != null && !generation.isGenerating,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(if (generation.isGenerating) "Генерация…" else "Отправить")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                draft, { draft = it },
+                Modifier.weight(1f),
+                label = { Text("Твоё сообщение") },
+                maxLines = 4,
+                enabled = !generation.isGenerating && activeModelName != null
+            )
+            Button(
+                onClick = { vm.sendMessage(character, draft); draft = "" },
+                enabled = draft.isNotBlank() && activeModelName != null && !generation.isGenerating,
+                modifier = Modifier.height(56.dp),
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
+            ) { Text("➤") }
         }
     }
 }
-
 @Composable
 private fun ModelsScreen(
     models: List<LocalModelEntity>,
@@ -711,19 +756,36 @@ private fun ModelsScreen(
 @Composable
 private fun MemoryScreen(storyId: String, vm: PhoenixViewModel) {
     val memories by vm.memories(storyId).collectAsStateWithLifecycle(emptyList())
-    var note by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Долгосрочная память", style = MaterialTheme.typography.headlineSmall)
-        Text("Сохраняй важные факты, события и договорённости этой истории.", color = Muted)
-        OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Новая заметка") }, minLines = 3)
-        Button(onClick = { vm.addMemory(storyId, null, note); note = "" }, enabled = note.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Сохранить в память") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(memories, key = { it.id }) { memory ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(memory.content)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.deleteMemory(memory.id) }) { Text("Удалить заметку") }
+    var note by rememberSaveable(storyId) { mutableStateOf("") }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeading("Память истории", "Сохраняй важные события и факты, которые персонажам стоит помнить.")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Новая заметка", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Что важно запомнить?") }, minLines = 3)
+                Button(
+                    onClick = { vm.addMemory(storyId, null, note); note = "" },
+                    enabled = note.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("＋  Сохранить воспоминание") }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Сохранённые заметки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${memories.size}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (memories.isEmpty()) {
+            EmptyState("Память пока пуста", "Добавленные заметки будут включаться в контекст RP-диалогов.")
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(memories, key = { it.id }) { memory ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+                            Text("✧", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(memory.content, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { vm.deleteMemory(memory.id) }, contentPadding = PaddingValues(0.dp)) { Text("Удалить заметку") }
+                            }
                         }
                     }
                 }
@@ -731,7 +793,6 @@ private fun MemoryScreen(storyId: String, vm: PhoenixViewModel) {
         }
     }
 }
-
 @Composable
 private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
     val context = LocalContext.current
