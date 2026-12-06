@@ -1,6 +1,5 @@
 package dev.cr1stalik.phoenixrp
 
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -23,16 +22,16 @@ class PhoenixLaunchTest {
 
     @Test
     fun mainLibraryAndThemeSettingsAreReachable() {
-        composeRule.onNodeWithText("PHOENIX RP").assertExists()
-        composeRule.onNodeWithText("Твои истории").assertExists()
+        composeRule.onNodeWithText("PHOENIX RP").fetchSemanticsNode()
+        composeRule.onNodeWithText("Твои истории").fetchSemanticsNode()
 
         composeRule.onNodeWithText("Оформление").performClick()
-        composeRule.onNodeWithText("Оформление Phoenix RP").assertExists()
-        composeRule.onNodeWithText("Светлая").assertExists()
-        composeRule.onNodeWithText("Синий").assertExists()
+        composeRule.onNodeWithText("Оформление Phoenix RP").fetchSemanticsNode()
+        composeRule.onNodeWithText("Светлая").fetchSemanticsNode()
+        composeRule.onNodeWithText("Синий").fetchSemanticsNode()
         composeRule.onNodeWithText("Готово").performClick()
 
         composeRule.onNodeWithText("Герои").performClick()
-        composeRule.onNodeWithText("Персонажи").assertExists()
+        composeRule.onNodeWithText("Персонажи").fetchSemanticsNode()
     }
 }
