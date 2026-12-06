@@ -209,59 +209,71 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
                     ChatScreen(activeCharacter!!, vm, activeModelName = models.firstOrNull { it.id == activeModelId }?.name, onBack = { screen = "characters" })
                 } else {
                     Header(onTheme = LocalThemeToggle.current)
-                    when (screen) {
-                        "stories" -> StoriesScreen(stories, storyId, onSelect = { storyId = it; screen = "characters" }, onCreate = vm::createStory, onDelete = vm::deleteStory)
-                        "characters" -> CharactersScreen(
-                            storyId, characters,
-                            onCreate = { editingCharacter = null; screen = "editor" },
-                            onEdit = { editingCharacter = it; screen = "editor" },
-                            onChat = { activeCharacter = it; screen = "chat" },
-                            onDelete = vm::deleteCharacter,
-                            onImport = { raw, done -> vm.importCharactersJson(storyId, raw, done) },
-                            onImportFile = { openCharacterJson.launch(arrayOf("application/json", "text/json", "*/*")) },
-                            onExport = { exportCharacters.launch("phoenix-characters.json") },
-                            onBack = { screen = "stories" }
-                        )
-                        "editor" -> CharacterEditor(
-                            editingCharacter,
-                            onSave = { name, desc, appearance, background, speech, opening ->
-                                val old = editingCharacter
-                                if (old == null) vm.createCharacter(storyId, name, desc, appearance, background, speech, opening)
-                                else vm.updateCharacter(old.copy(name = name, description = desc, appearance = appearance, background = background, speechStyle = speech, opening = opening))
-                                screen = "characters"
-                            },
-                            onBack = { screen = "characters" }
-                        )
-                        "models" -> ModelsScreen(
-                            models,
-                            activeModelId = activeModelId,
-                            downloadProgress = modelDownloadProgress,
-                            onDownloadRecommended = {
-                                if (modelDownloadProgress == null) appScope.launch {
-                                    modelDownloadProgress = 0f
-                                    runCatching {
-                                        downloadRecommendedModel(context) { modelDownloadProgress = it }
-                                    }.onSuccess { model ->
-                                        vm.addModel(model)
-                                        android.widget.Toast.makeText(context, "Qwen 2.5 загружена и выбрана активной моделью.", android.widget.Toast.LENGTH_LONG).show()
-                                    }.onFailure {
-                                        android.widget.Toast.makeText(context, it.message ?: "Не удалось загрузить модель.", android.widget.Toast.LENGTH_LONG).show()
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (screen) {
+                            "stories" -> StoriesScreen(stories, storyId, onSelect = { storyId = it; screen = "characters" }, onCreate = vm::createStory, onDelete = vm::deleteStory)
+                            "characters" -> CharactersScreen(
+                                storyId, characters,
+                                onCreate = { editingCharacter = null; screen = "editor" },
+                                onEdit = { editingCharacter = it; screen = "editor" },
+                                onChat = { activeCharacter = it; screen = "chat" },
+                                onDelete = vm::deleteCharacter,
+                                onImport = { raw, done -> vm.importCharactersJson(storyId, raw, done) },
+                                onImportFile = { openCharacterJson.launch(arrayOf("application/json", "text/json", "*/*")) },
+                                onExport = { exportCharacters.launch("phoenix-characters.json") },
+                                onBack = { screen = "stories" }
+                            )
+                            "editor" -> CharacterEditor(
+                                editingCharacter,
+                                onSave = { name, desc, appearance, background, speech, opening ->
+                                    val old = editingCharacter
+                                    if (old == null) vm.createCharacter(storyId, name, desc, appearance, background, speech, opening)
+                                    else vm.updateCharacter(old.copy(name = name, description = desc, appearance = appearance, background = background, speechStyle = speech, opening = opening))
+                                    screen = "characters"
+                                },
+                                onBack = { screen = "characters" }
+                            )
+                            "models" -> ModelsScreen(
+                                models,
+                                activeModelId = activeModelId,
+                                downloadProgress = modelDownloadProgress,
+                                onDownloadRecommended = {
+                                    if (modelDownloadProgress == null) appScope.launch {
+                                        modelDownloadProgress = 0f
+                                        runCatching {
+                                            downloadRecommendedModel(context) { modelDownloadProgress = it }
+                                        }.onSuccess { model ->
+                                            vm.addModel(model)
+                                            android.widget.Toast.makeText(context, "Qwen 2.5 загружена и выбрана активной моделью.", android.widget.Toast.LENGTH_LONG).show()
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(context, it.message ?: "Не удалось загрузить модель.", android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                        modelDownloadProgress = null
                                     }
-                                    modelDownloadProgress = null
-                                }
-                            },
-                            onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onSelect = vm::setActiveModel,
-                            onDelete = vm::deleteModel
-                        )
-                        "memory" -> MemoryScreen(storyId, vm)
-                        "fandom" -> FandomScreen(storyId, vm)
+                                },
+                                onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
+                                onSelect = vm::setActiveModel,
+                                onDelete = vm::deleteModel
+                            )
+                            "memory" -> MemoryScreen(storyId, vm)
+                            "fandom" -> FandomScreen(storyId, vm)
+                        }
                     }
                     if (screen != "editor") {
-                        Spacer(Modifier.weight(1f, fill = false))
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            listOf("stories" to "Истории", "characters" to "Герои", "memory" to "Память", "models" to "Модели", "fandom" to "Fandom").forEach { (key, label) ->
-                                NavigationBarItem(selected = screen == key, onClick = { screen = key }, icon = {}, label = { Text(label, maxLines = 1) })
+                            listOf(
+                                Triple("stories", "Истории", "⌂"),
+                                Triple("characters", "Герои", "♙"),
+                                Triple("memory", "Память", "✧"),
+                                Triple("models", "Модели", "◈"),
+                                Triple("fandom", "Fandom", "⌕")
+                            ).forEach { (key, label, glyph) ->
+                                NavigationBarItem(
+                                    selected = screen == key,
+                                    onClick = { screen = key },
+                                    icon = { Text(glyph, style = MaterialTheme.typography.titleMedium) },
+                                    label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                )
                             }
                         }
                     }
