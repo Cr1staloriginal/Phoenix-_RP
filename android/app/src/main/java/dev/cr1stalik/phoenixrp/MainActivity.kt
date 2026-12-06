@@ -805,138 +805,174 @@ private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
     var error by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
     var isLoadingArticle by remember { mutableStateOf(false) }
+    var draftName by rememberSaveable { mutableStateOf("") }
+    var draftDescription by rememberSaveable { mutableStateOf("") }
+    var draftAppearance by rememberSaveable { mutableStateOf("") }
+    var draftBackground by rememberSaveable { mutableStateOf("") }
+    var draftSpeech by rememberSaveable { mutableStateOf("") }
 
-    fun showError(message: String) {
-        error = message
+    LaunchedEffect(loadedArticle) {
+        loadedArticle?.let { article ->
+            runCatching { FandomCharacterParser.parse(article) }.onSuccess { parsed ->
+                draftName = parsed.name
+                draftDescription = parsed.description
+                draftAppearance = parsed.appearance
+                draftBackground = parsed.background
+                draftSpeech = parsed.speechStyle
+            }
+        }
     }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Импорт из Fandom", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Найди героя в нужной вселенной или вставь прямую ссылку на статью. Phoenix RP подготовит карточку, которую можно будет отредактировать.",
-            color = Muted,
-            style = MaterialTheme.typography.bodySmall
-        )
-        OutlinedTextField(
-            wikiUrl, { wikiUrl = it; error = null },
-            Modifier.fillMaxWidth(),
-            label = { Text("Адрес wiki, например https://название.fandom.com") },
-            singleLine = true
-        )
-        OutlinedTextField(
-            query, { query = it; error = null },
-            Modifier.fillMaxWidth(),
-            label = { Text("Имя персонажа для поиска") },
-            singleLine = true
-        )
-        Button(
-            onClick = {
-                isSearching = true
-                error = null
-                results = emptyList()
-                scope.launch {
-                    FandomApiClient.search(wikiUrl, query).fold(
-                        onSuccess = { found ->
-                            results = found
-                            if (found.isEmpty()) showError("По этому запросу ничего не найдено.")
-                        },
-                        onFailure = { showError(it.message ?: "Не удалось выполнить поиск.") }
-                    )
-                    isSearching = false
-                }
-            },
-            enabled = wikiUrl.isNotBlank() && query.trim().length >= 2 && !isSearching,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text("Найти персонажа")
+    fun loadArticle(url: String) {
+        if (isLoadingArticle) return
+        isLoadingArticle = true
+        error = null
+        articleUrl = url
+        scope.launch {
+            FandomTextImporter.fetchFromUrl(url).fold(
+                onSuccess = { loadedArticle = it },
+                onFailure = { error = it.message ?: "Не удалось загрузить статью." }
+            )
+            isLoadingArticle = false
         }
-        OutlinedTextField(
-            articleUrl, { articleUrl = it; error = null },
-            Modifier.fillMaxWidth(),
-            label = { Text("Или прямая ссылка на статью") },
-            singleLine = true
-        )
-        OutlinedButton(
-            onClick = {
-                isLoadingArticle = true
-                error = null
-                scope.launch {
-                    FandomTextImporter.fetchFromUrl(articleUrl).fold(
-                        onSuccess = { loadedArticle = it; articleUrl = it.sourceUrl },
-                        onFailure = { showError(it.message ?: "Не удалось загрузить статью.") }
-                    )
-                    isLoadingArticle = false
-                }
-            },
-            enabled = articleUrl.isNotBlank() && !isLoadingArticle,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isLoadingArticle) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text("Загрузить по ссылке")
-        }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+    }
 
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeading("Импорт из Fandom", "Найди героя в нужной вселенной. Phoenix RP подготовит редактируемую карточку персонажа.")
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(7.dp)
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
         ) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("1. Выбери вселенную", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            wikiUrl, { wikiUrl = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Адрес wiki") },
+                            placeholder = { Text("https://название.fandom.com") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            query, { query = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Имя персонажа") },
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                isSearching = true
+                                error = null
+                                results = emptyList()
+                                scope.launch {
+                                    FandomApiClient.search(wikiUrl, query).fold(
+                                        onSuccess = { found ->
+                                            results = found
+                                            if (found.isEmpty()) error = "По этому запросу ничего не найдено."
+                                        },
+                                        onFailure = { error = it.message ?: "Не удалось выполнить поиск." }
+                                    )
+                                    isSearching = false
+                                }
+                            },
+                            enabled = wikiUrl.isNotBlank() && query.trim().length >= 2 && !isSearching,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("⌕  Найти персонажа")
+                        }
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Или вставь ссылку на статью", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            articleUrl, { articleUrl = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Ссылка Fandom") },
+                            singleLine = true
+                        )
+                        OutlinedButton(
+                            onClick = { loadArticle(articleUrl) },
+                            enabled = articleUrl.isNotBlank() && !isLoadingArticle,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isLoadingArticle) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Загрузить статью")
+                        }
+                    }
+                }
+            }
+            error?.let { message ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text(message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             if (results.isNotEmpty()) {
-                item { Text("Результаты поиска", style = MaterialTheme.typography.titleMedium) }
+                item { Text("Результаты поиска", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
                 items(results, key = { it.pageUrl }) { result ->
                     Card(
-                        Modifier.fillMaxWidth().clickable(enabled = !isLoadingArticle) {
-                            isLoadingArticle = true
-                            error = null
-                            articleUrl = result.pageUrl
-                            scope.launch {
-                                FandomTextImporter.fetchFromUrl(result.pageUrl).fold(
-                                    onSuccess = { loadedArticle = it },
-                                    onFailure = { showError(it.message ?: "Не удалось загрузить статью.") }
-                                )
-                                isLoadingArticle = false
-                            }
-                        }
+                        Modifier.fillMaxWidth().clickable(enabled = !isLoadingArticle) { loadArticle(result.pageUrl) }
                     ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(result.title, style = MaterialTheme.typography.titleSmall)
-                            if (result.snippet.isNotBlank()) Text(result.snippet, color = Muted, style = MaterialTheme.typography.bodySmall)
-                            Text("Нажми, чтобы импортировать статью", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                        Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(13.dp)),
+                                contentAlignment = Alignment.Center
+                            ) { Text("⌕", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge) }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(result.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (result.snippet.isNotBlank()) Text(result.snippet, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                Text("Нажми, чтобы открыть статью", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
             }
             loadedArticle?.let { article ->
-                val draft = runCatching { FandomCharacterParser.parse(article) }.getOrNull()
+                val parsed = runCatching { FandomCharacterParser.parse(article) }.getOrNull()
                 item {
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text("Статья загружена", style = MaterialTheme.typography.titleMedium)
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("2. Проверь карточку", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(article.title, style = MaterialTheme.typography.titleLarge)
-                            Text("Из статьи извлечено: ${article.text.length} символов", color = Muted)
-                            draft?.let {
-                                Text("Характер и описание", style = MaterialTheme.typography.labelLarge)
-                                Text(it.description.take(700), maxLines = 7)
-                                if (it.appearance.isNotBlank()) {
-                                    Text("Внешность", style = MaterialTheme.typography.labelLarge)
-                                    Text(it.appearance.take(300), maxLines = 4)
-                                }
-                                Text("Источник: ${it.sourceUrl}", color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Источник: ${article.sourceUrl}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                            if (parsed == null) {
+                                Text("Не удалось разобрать статью. Попробуй другую страницу Fandom.", color = MaterialTheme.colorScheme.error)
+                            } else {
+                                OutlinedTextField(draftName, { draftName = it }, Modifier.fillMaxWidth(), label = { Text("Имя персонажа") }, singleLine = true)
+                                OutlinedTextField(draftDescription, { draftDescription = it }, Modifier.fillMaxWidth(), label = { Text("Характер и описание") }, minLines = 4)
+                                OutlinedTextField(draftAppearance, { draftAppearance = it }, Modifier.fillMaxWidth(), label = { Text("Внешность") }, minLines = 2)
+                                OutlinedTextField(draftBackground, { draftBackground = it }, Modifier.fillMaxWidth(), label = { Text("Биография и прошлое") }, minLines = 3)
+                                OutlinedTextField(draftSpeech, { draftSpeech = it }, Modifier.fillMaxWidth(), label = { Text("Манера речи") }, minLines = 2)
                                 Button(
                                     onClick = {
-                                        vm.importFandomCharacter(storyId, it) { success, message ->
+                                        val edited = parsed.copy(
+                                            name = draftName.trim(),
+                                            description = draftDescription.trim(),
+                                            appearance = draftAppearance.trim(),
+                                            background = draftBackground.trim(),
+                                            speechStyle = draftSpeech.trim()
+                                        )
+                                        vm.importFandomCharacter(storyId, edited) { success, message ->
                                             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
                                             if (success) {
                                                 loadedArticle = null
                                                 results = emptyList()
                                                 query = ""
                                                 articleUrl = ""
-                                            } else showError(message)
+                                            } else error = message
                                         }
                                     },
+                                    enabled = draftName.isNotBlank(),
                                     modifier = Modifier.fillMaxWidth()
-                                ) { Text("Создать карточку персонажа") }
-                            } ?: Text("Не удалось разобрать статью. Проверь ссылку и попробуй другую страницу.", color = MaterialTheme.colorScheme.error)
+                                ) { Text("＋  Добавить персонажа в историю") }
+                            }
                         }
                     }
                 }
@@ -944,7 +980,6 @@ private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
         }
     }
 }
-
 private suspend fun downloadRecommendedModel(
     context: Context,
     onProgress: (Float) -> Unit
