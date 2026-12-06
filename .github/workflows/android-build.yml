@@ -52,6 +52,16 @@ jobs:
         working-directory: android
         run: gradle assembleDebug
 
+      - name: Run Android emulator smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: cd android && gradle connectedDebugAndroidTest
+
       - name: Prepare installable APK
         env:
           PHOENIX_KEYSTORE_BASE64: ${{ secrets.PHOENIX_KEYSTORE_BASE64 }}
