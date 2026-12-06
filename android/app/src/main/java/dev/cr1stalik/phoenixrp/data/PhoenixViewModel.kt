@@ -134,7 +134,7 @@ class PhoenixViewModel(application: Application) : AndroidViewModel(application)
     check(inferenceEngine.isAvailable) { "Нативный движок llama.cpp недоступен в этой сборке Android." }
     dao.insertMessage(RpMessageEntity(UUID.randomUUID().toString(), character.id, true, clean))
     val request = buildInferenceRequest(character)
-    val answer = inferenceEngine.generate(selectedModel.filePath, request, 256).getOrThrow()
+    val answer = inferenceEngine.generate(selectedModel.filePath, request, 192).getOrThrow()
     dao.insertMessage(RpMessageEntity(UUID.randomUUID().toString(), character.id, false, answer))
     _generationStates.update { it + (character.id to ChatGenerationState()) }
    } catch (cancelled: CancellationException) {
@@ -188,6 +188,10 @@ class PhoenixViewModel(application: Application) : AndroidViewModel(application)
     } else setActiveModel(fallback.id)
    }
   }
+ }
+ override fun onCleared() {
+  inferenceEngine.unload()
+  super.onCleared()
  }
  private fun importLegacyPreferences() {
   viewModelScope.launch {
