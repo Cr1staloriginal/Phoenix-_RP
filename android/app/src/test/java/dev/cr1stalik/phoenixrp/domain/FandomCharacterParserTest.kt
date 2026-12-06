@@ -35,6 +35,33 @@ class FandomCharacterParserTest {
     }
 
     @Test
+    fun cleansWikitextLinksTemplatesAndFormatting() {
+        val article = ImportedReference(
+            title = "Lumi",
+            sourceUrl = "https://example.fandom.com/wiki/Lumi",
+            text = """
+                {{Character infobox|name=Lumi}}
+                Lumi is a curious forest guardian.
+                == Personality ==
+                '''Lumi''' is kind and [[brave|courageous]], but cautious.
+                == Appearance ==
+                She wears a {{color|blue}} cloak.
+                == Biography ==
+                Lumi was raised in a quiet forest village.
+            """.trimIndent()
+        )
+
+        val character = FandomCharacterParser.parse(article)
+
+        assertTrue(character.description.contains("Lumi is a curious forest guardian"))
+        assertTrue(character.description.contains("courageous"))
+        assertTrue(character.description.contains("kind"))
+        assertTrue(character.appearance.contains("cloak"))
+        assertTrue(character.background.contains("quiet forest village"))
+        assertTrue(!character.description.contains("{{"))
+    }
+
+    @Test
     fun preservesArticleWhenNoRecognizedSectionsExist() {
         val article = ImportedReference(
             "Unknown",
