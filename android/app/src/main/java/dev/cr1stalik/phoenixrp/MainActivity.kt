@@ -285,34 +285,127 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
 
 @Composable
 private fun Header(onTheme: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            Text("PHOENIX RP", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            Text("Твоя история начинается здесь", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth()
+            .background(
+                brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0.96f), MaterialTheme.colorScheme.secondary.copy(alpha = 0.78f))
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Box(
+                Modifier.size(42.dp).background(
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f),
+                    RoundedCornerShape(15.dp)
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("✦", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineSmall)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("PHOENIX RP", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text("Твоя история начинается здесь", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall)
+            }
         }
-        TextButton(onClick = onTheme) { Text("Тема") }
+        TextButton(
+            onClick = onTheme,
+            colors = ButtonDefaults.textButtonColors(contentColor = androidx.compose.ui.graphics.Color.White)
+        ) { Text("Оформление") }
     }
 }
 
 @Composable
-private fun StoriesScreen(stories: List<RpStoryEntity>, selected: String, onSelect: (String) -> Unit, onCreate: (String, String) -> Unit, onDelete: (String) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Независимые истории", style = MaterialTheme.typography.headlineSmall)
-        Text("У каждой истории свои персонажи, диалоги и заметки.", color = Muted)
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название новой истории") }, singleLine = true)
-        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Описание мира (необязательно)") }, minLines = 2)
-        Button(onClick = { onCreate(title, description); title = ""; description = "" }, enabled = title.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Создать историю") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f, fill = false)) {
-            items(stories, key = { it.id }) { story ->
-                Card(modifier = Modifier.fillMaxWidth().clickable { onSelect(story.id) }) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(story.title, style = MaterialTheme.typography.titleMedium)
-                        if (story.description.isNotBlank()) Text(story.description, color = Muted)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (story.id == selected) "Выбрана" else "Открыть", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                            if (story.id != "default") TextButton(onClick = { onDelete(story.id) }) { Text("Удалить") }
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+@Composable
+private fun StoriesScreen(
+    stories: List<RpStoryEntity>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    onCreate: (String, String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var title by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        SectionHeading("Твои истории", "Создавай отдельные миры — у каждого будут свои герои, диалоги и воспоминания.")
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Новая вселенная", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    title, { title = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text("Название истории") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    description, { description = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text("Краткое описание мира") },
+                    minLines = 2,
+                    maxLines = 3
+                )
+                Button(
+                    onClick = { onCreate(title, description); title = ""; description = "" },
+                    enabled = title.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("＋  Создать историю") }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Сохранённые миры", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${stories.size}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (stories.isEmpty()) {
+            EmptyState("Пока здесь тихо", "Создай первую историю, чтобы добавить персонажей.")
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                items(stories, key = { it.id }) { story ->
+                    val active = story.id == selected
+                    Card(
+                        Modifier.fillMaxWidth().clickable { onSelect(story.id) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                Modifier.size(44.dp).background(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                    RoundedCornerShape(15.dp)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("✧", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(story.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(story.description.ifBlank { "Личная RP-вселенная" }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                Text(if (active) "Текущая история" else "Открыть историю", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (story.id != "default") {
+                                TextButton(onClick = { onDelete(story.id) }) { Text("Удалить") }
+                            }
                         }
                     }
                 }
@@ -321,6 +414,23 @@ private fun StoriesScreen(stories: List<RpStoryEntity>, selected: String, onSele
     }
 }
 
+@Composable
+private fun EmptyState(title: String, description: String) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("✦", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
 @Composable
 private fun CharactersScreen(storyId: String, characters: List<RpCharacterEntity>, onCreate: () -> Unit, onEdit: (RpCharacterEntity) -> Unit, onChat: (RpCharacterEntity) -> Unit, onDelete: (String) -> Unit, onImport: (String, (Boolean, String) -> Unit) -> Unit, onImportFile: () -> Unit, onExport: () -> Unit, onBack: () -> Unit) {
     var showImport by remember { mutableStateOf(false) }
