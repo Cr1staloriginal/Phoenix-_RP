@@ -168,7 +168,7 @@ Java_dev_cr1stalik_phoenixrp_domain_LlamaCppEngine_nativeGenerate(
         if (vocab == nullptr) throw std::runtime_error("В модели отсутствует словарь токенизатора.");
 
         const int limit = std::max(1, std::min(512, static_cast<int>(max_tokens)));
-        constexpr size_t context_limit = 2048;
+        constexpr size_t context_limit = 1536;
         constexpr size_t reserved_tokens = 8;
         std::string prompt;
         std::vector<llama_token> tokens;
@@ -185,7 +185,7 @@ Java_dev_cr1stalik_phoenixrp_domain_LlamaCppEngine_nativeGenerate(
 
         llama_context_params context_params = llama_context_default_params();
         context_params.n_ctx = static_cast<uint32_t>(context_limit);
-        context_params.n_batch = static_cast<uint32_t>(context_limit);
+        context_params.n_batch = static_cast<uint32_t>(std::max<size_t>(128, tokens.size()));
         const unsigned int cores = std::thread::hardware_concurrency();
         const int threads = static_cast<int>(std::max(2u, std::min(4u, cores == 0 ? 2u : cores)));
         context_params.n_threads = threads;
