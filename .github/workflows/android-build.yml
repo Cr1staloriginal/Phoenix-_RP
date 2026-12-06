@@ -61,6 +61,8 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: cd android && gradle connectedDebugAndroidTest
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
 
       - name: Prepare installable APK
         env:
