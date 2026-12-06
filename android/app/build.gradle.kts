@@ -14,8 +14,8 @@ android {
         applicationId = "dev.cr1stalik.phoenixrp"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0-alpha.1"
+        versionCode = 100
+        versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
