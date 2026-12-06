@@ -83,7 +83,7 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: phoenix-rp-debug-apk
+          name: phoenix-rp-1.0.0-test-apk
           path: android/app/build/outputs/apk/debug/phoenix-rp.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
