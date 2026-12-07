@@ -27,13 +27,11 @@ object FandomTextImporter {
             require(articleUrl.protocol == "https" && host.endsWith(".fandom.com") && host.length > ".fandom.com".length) {
                 "Поддерживаются только HTTPS-ссылки на *.fandom.com."
             }
-            val path = articleUrl.path
-            require(path.startsWith("/wiki/")) { "Открой страницу статьи Fandom вида /wiki/Название." }
-            val pageTitle = path.removePrefix("/wiki/").substringBefore('/').replace('_', ' ')
+            val pageTitle = decodeFandomPageTitle(articleUrl.path)
             require(pageTitle.isNotBlank()) { "Не удалось определить название статьи из ссылки." }
 
             val encodedTitle = URLEncoder.encode(pageTitle, StandardCharsets.UTF_8.name())
-            val apiUrl = URL("https://$host/api.php?action=query&prop=extracts&explaintext=1&redirects=1&titles=$encodedTitle&format=json")
+            val apiUrl = URL("https://$host/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=plain&redirects=1&titles=$encodedTitle&format=json&formatversion=2")
             val connection = (apiUrl.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 12_000
@@ -45,10 +43,9 @@ object FandomTextImporter {
                 require(connection.responseCode in 200..299) { "Fandom вернул HTTP ${connection.responseCode}." }
                 val response = connection.inputStream.bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
                 val root = JSONObject(response)
-                val pages = root.getJSONObject("query").getJSONObject("pages")
-                val pageKeys = pages.keys()
-                require(pageKeys.hasNext()) { "Fandom не вернул страницу статьи." }
-                val page = pages.getJSONObject(pageKeys.next())
+                val pages = root.getJSONObject("query").getJSONArray("pages")
+                require(pages.length() > 0) { "Fandom не вернул страницу статьи." }
+                val page = pages.getJSONObject(0)
                 require(!page.has("missing")) { "Статья не найдена. Проверь ссылку." }
                 val title = page.optString("title", pageTitle)
                 val extract = page.optString("extract", "").replace(Regex("\\s+"), " ").trim()
@@ -61,4 +58,15 @@ object FandomTextImporter {
     }
 
     private const val MAX_ARTICLE_LENGTH = 100_000
+}
+
+
+internal fun decodeFandomPageTitle(path: String): String {
+    require(path.startsWith("/wiki/")) { "Открой страницу статьи Fandom вида /wiki/Название." }
+    val encodedTitle = path.removePrefix("/wiki/").substringBefore('/')
+    require(encodedTitle.isNotBlank()) { "Не удалось определить название статьи из ссылки." }
+    return java.net.URLDecoder.decode(
+        encodedTitle.replace("+", "%2B"),
+        StandardCharsets.UTF_8.name()
+    ).replace('_', ' ')
 }
