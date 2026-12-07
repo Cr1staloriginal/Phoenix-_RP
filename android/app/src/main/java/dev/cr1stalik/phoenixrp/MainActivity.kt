@@ -1,6 +1,8 @@
 package dev.cr1stalik.phoenixrp
 
 import android.os.Bundle
+import android.content.Context
+import android.os.StatFs
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,8 +26,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cr1stalik.phoenixrp.data.*
 import dev.cr1stalik.phoenixrp.domain.GgufModelInspector
 import dev.cr1stalik.phoenixrp.domain.FandomTextImporter
+import dev.cr1stalik.phoenixrp.domain.FandomApiClient
+import dev.cr1stalik.phoenixrp.domain.FandomCharacterParser
+import dev.cr1stalik.phoenixrp.domain.FandomSearchResult
+import dev.cr1stalik.phoenixrp.domain.ImportedReference
 import dev.cr1stalik.phoenixrp.domain.CharacterJsonExporter
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -48,26 +56,84 @@ private fun PhoenixTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("phoenix_ui", android.content.Context.MODE_PRIVATE) }
     var dark by rememberSaveable { mutableStateOf(preferences.getBoolean("dark_theme", true)) }
+    var accent by rememberSaveable { mutableStateOf(preferences.getString("accent", "violet") ?: "violet") }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+
+    val accentColor = when (accent) {
+        "blue" -> androidx.compose.ui.graphics.Color(0xFF5795E8)
+        "emerald" -> androidx.compose.ui.graphics.Color(0xFF36A889)
+        "rose" -> androidx.compose.ui.graphics.Color(0xFFE477A0)
+        "amber" -> androidx.compose.ui.graphics.Color(0xFFE0A13B)
+        else -> androidx.compose.ui.graphics.Color(0xFF9A83F5)
+    }
+    val secondaryColor = when (accent) {
+        "blue" -> androidx.compose.ui.graphics.Color(0xFF8FC5F4)
+        "emerald" -> androidx.compose.ui.graphics.Color(0xFF8BD7BD)
+        "rose" -> androidx.compose.ui.graphics.Color(0xFFF0ABC1)
+        "amber" -> androidx.compose.ui.graphics.Color(0xFFF1CB83)
+        else -> androidx.compose.ui.graphics.Color(0xFFB5A6FF)
+    }
     val colors = if (dark) darkColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFFB5A6FF),
-        secondary = androidx.compose.ui.graphics.Color(0xFF9CB9F5),
+        primary = accentColor,
+        secondary = secondaryColor,
         background = androidx.compose.ui.graphics.Color(0xFF101116),
         surface = androidx.compose.ui.graphics.Color(0xFF1A1D26),
+        surfaceVariant = androidx.compose.ui.graphics.Color(0xFF252936),
         onBackground = androidx.compose.ui.graphics.Color(0xFFF1F0F7),
         onSurface = androidx.compose.ui.graphics.Color(0xFFF1F0F7)
     ) else lightColorScheme(
-        primary = androidx.compose.ui.graphics.Color(0xFF6250B5),
-        secondary = androidx.compose.ui.graphics.Color(0xFF496A9C),
+        primary = accentColor,
+        secondary = secondaryColor,
         background = androidx.compose.ui.graphics.Color(0xFFF6F5FA),
         surface = androidx.compose.ui.graphics.Color(0xFFFFFFFF),
+        surfaceVariant = androidx.compose.ui.graphics.Color(0xFFECEAF3),
         onBackground = androidx.compose.ui.graphics.Color(0xFF20212A),
         onSurface = androidx.compose.ui.graphics.Color(0xFF20212A)
     )
+
     MaterialTheme(colorScheme = colors) {
-        CompositionLocalProvider(LocalThemeToggle provides { dark = !dark; preferences.edit().putBoolean("dark_theme", dark).apply() }) { content() }
+        CompositionLocalProvider(LocalThemeToggle provides { showSettings = true }) { content() }
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Оформление Phoenix RP") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Режим приложения", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(
+                                selected = dark,
+                                onClick = { dark = true; preferences.edit().putBoolean("dark_theme", true).apply() },
+                                label = { Text("Тёмная") }
+                            )
+                            FilterChip(
+                                selected = !dark,
+                                onClick = { dark = false; preferences.edit().putBoolean("dark_theme", false).apply() },
+                                label = { Text("Светлая") }
+                            )
+                        }
+                        Text("Акцентный цвет", style = MaterialTheme.typography.labelLarge)
+                        listOf(
+                            listOf("violet" to "Фиолетовый", "blue" to "Синий", "emerald" to "Изумрудный"),
+                            listOf("rose" to "Розовый", "amber" to "Янтарный")
+                        ).forEach { group ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                group.forEach { (key, label) ->
+                                    FilterChip(
+                                        selected = accent == key,
+                                        onClick = { accent = key; preferences.edit().putString("accent", key).apply() },
+                                        label = { Text(label, maxLines = 1) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Готово") } }
+            )
+        }
     }
 }
-
 private val LocalThemeToggle = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
 @Composable
@@ -77,6 +143,7 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
     val models by vm.models.collectAsStateWithLifecycle()
     val activeModelId by vm.activeModelId.collectAsStateWithLifecycle()
     val appScope = rememberCoroutineScope()
+    var modelDownloadProgress by remember { mutableStateOf<Float?>(null) }
     var storyId by rememberSaveable { mutableStateOf("default") }
     var screen by rememberSaveable { mutableStateOf("stories") }
     var activeCharacter by remember { mutableStateOf<RpCharacterEntity?>(null) }
@@ -142,44 +209,71 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
                     ChatScreen(activeCharacter!!, vm, activeModelName = models.firstOrNull { it.id == activeModelId }?.name, onBack = { screen = "characters" })
                 } else {
                     Header(onTheme = LocalThemeToggle.current)
-                    when (screen) {
-                        "stories" -> StoriesScreen(stories, storyId, onSelect = { storyId = it; screen = "characters" }, onCreate = vm::createStory, onDelete = vm::deleteStory)
-                        "characters" -> CharactersScreen(
-                            storyId, characters,
-                            onCreate = { editingCharacter = null; screen = "editor" },
-                            onEdit = { editingCharacter = it; screen = "editor" },
-                            onChat = { activeCharacter = it; screen = "chat" },
-                            onDelete = vm::deleteCharacter,
-                            onImport = { raw, done -> vm.importCharactersJson(storyId, raw, done) },
-                            onImportFile = { openCharacterJson.launch(arrayOf("application/json", "text/json", "*/*")) },
-                            onExport = { exportCharacters.launch("phoenix-characters.json") },
-                            onBack = { screen = "stories" }
-                        )
-                        "editor" -> CharacterEditor(
-                            editingCharacter,
-                            onSave = { name, desc, appearance, background, speech, opening ->
-                                val old = editingCharacter
-                                if (old == null) vm.createCharacter(storyId, name, desc, appearance, background, speech, opening)
-                                else vm.updateCharacter(old.copy(name = name, description = desc, appearance = appearance, background = background, speechStyle = speech, opening = opening))
-                                screen = "characters"
-                            },
-                            onBack = { screen = "characters" }
-                        )
-                        "models" -> ModelsScreen(
-                            models,
-                            activeModelId = activeModelId,
-                            onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
-                            onSelect = vm::setActiveModel,
-                            onDelete = vm::deleteModel
-                        )
-                        "memory" -> MemoryScreen(storyId, vm)
-                        "fandom" -> FandomScreen(storyId, vm)
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (screen) {
+                            "stories" -> StoriesScreen(stories, storyId, onSelect = { storyId = it; screen = "characters" }, onCreate = vm::createStory, onDelete = vm::deleteStory)
+                            "characters" -> CharactersScreen(
+                                storyId, characters,
+                                onCreate = { editingCharacter = null; screen = "editor" },
+                                onEdit = { editingCharacter = it; screen = "editor" },
+                                onChat = { activeCharacter = it; screen = "chat" },
+                                onDelete = vm::deleteCharacter,
+                                onImport = { raw, done -> vm.importCharactersJson(storyId, raw, done) },
+                                onImportFile = { openCharacterJson.launch(arrayOf("application/json", "text/json", "*/*")) },
+                                onExport = { exportCharacters.launch("phoenix-characters.json") },
+                                onBack = { screen = "stories" }
+                            )
+                            "editor" -> CharacterEditor(
+                                editingCharacter,
+                                onSave = { name, desc, appearance, background, speech, opening ->
+                                    val old = editingCharacter
+                                    if (old == null) vm.createCharacter(storyId, name, desc, appearance, background, speech, opening)
+                                    else vm.updateCharacter(old.copy(name = name, description = desc, appearance = appearance, background = background, speechStyle = speech, opening = opening))
+                                    screen = "characters"
+                                },
+                                onBack = { screen = "characters" }
+                            )
+                            "models" -> ModelsScreen(
+                                models,
+                                activeModelId = activeModelId,
+                                downloadProgress = modelDownloadProgress,
+                                onDownloadRecommended = {
+                                    if (modelDownloadProgress == null) appScope.launch {
+                                        modelDownloadProgress = 0f
+                                        runCatching {
+                                            downloadRecommendedModel(context) { modelDownloadProgress = it }
+                                        }.onSuccess { model ->
+                                            vm.addModel(model)
+                                            android.widget.Toast.makeText(context, "Qwen 2.5 загружена и выбрана активной моделью.", android.widget.Toast.LENGTH_LONG).show()
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(context, it.message ?: "Не удалось загрузить модель.", android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                        modelDownloadProgress = null
+                                    }
+                                },
+                                onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
+                                onSelect = vm::setActiveModel,
+                                onDelete = vm::deleteModel
+                            )
+                            "memory" -> MemoryScreen(storyId, vm)
+                            "fandom" -> FandomScreen(storyId, vm)
+                        }
                     }
                     if (screen != "editor") {
-                        Spacer(Modifier.weight(1f, fill = false))
                         NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                            listOf("stories" to "Истории", "characters" to "Герои", "memory" to "Память", "models" to "Модели", "fandom" to "Fandom").forEach { (key, label) ->
-                                NavigationBarItem(selected = screen == key, onClick = { screen = key }, icon = {}, label = { Text(label, maxLines = 1) })
+                            listOf(
+                                Triple("stories", "Истории", "⌂"),
+                                Triple("characters", "Герои", "♙"),
+                                Triple("memory", "Память", "✧"),
+                                Triple("models", "Модели", "◈"),
+                                Triple("fandom", "Fandom", "⌕")
+                            ).forEach { (key, label, glyph) ->
+                                NavigationBarItem(
+                                    selected = screen == key,
+                                    onClick = { screen = key },
+                                    icon = { Text(glyph, style = MaterialTheme.typography.titleMedium) },
+                                    label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                )
                             }
                         }
                     }
@@ -191,34 +285,127 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
 
 @Composable
 private fun Header(onTheme: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            Text("PHOENIX RP", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            Text("Твоя история начинается здесь", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth()
+            .background(
+                brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0.96f), MaterialTheme.colorScheme.secondary.copy(alpha = 0.78f))
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Box(
+                Modifier.size(42.dp).background(
+                    androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f),
+                    RoundedCornerShape(15.dp)
+                ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("✦", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.headlineSmall)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text("PHOENIX RP", color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text("Твоя история начинается здесь", color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.labelSmall)
+            }
         }
-        TextButton(onClick = onTheme) { Text("Тема") }
+        TextButton(
+            onClick = onTheme,
+            colors = ButtonDefaults.textButtonColors(contentColor = androidx.compose.ui.graphics.Color.White)
+        ) { Text("Оформление") }
     }
 }
 
 @Composable
-private fun StoriesScreen(stories: List<RpStoryEntity>, selected: String, onSelect: (String) -> Unit, onCreate: (String, String) -> Unit, onDelete: (String) -> Unit) {
-    var title by remember { mutableStateOf("") }
-    var description by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Независимые истории", style = MaterialTheme.typography.headlineSmall)
-        Text("У каждой истории свои персонажи, диалоги и заметки.", color = Muted)
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название новой истории") }, singleLine = true)
-        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Описание мира (необязательно)") }, minLines = 2)
-        Button(onClick = { onCreate(title, description); title = ""; description = "" }, enabled = title.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Создать историю") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f, fill = false)) {
-            items(stories, key = { it.id }) { story ->
-                Card(modifier = Modifier.fillMaxWidth().clickable { onSelect(story.id) }) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(story.title, style = MaterialTheme.typography.titleMedium)
-                        if (story.description.isNotBlank()) Text(story.description, color = Muted)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (story.id == selected) "Выбрана" else "Открыть", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                            if (story.id != "default") TextButton(onClick = { onDelete(story.id) }) { Text("Удалить") }
+private fun SectionHeading(title: String, subtitle: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+@Composable
+private fun StoriesScreen(
+    stories: List<RpStoryEntity>,
+    selected: String,
+    onSelect: (String) -> Unit,
+    onCreate: (String, String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var title by rememberSaveable { mutableStateOf("") }
+    var description by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        SectionHeading("Твои истории", "Создавай отдельные миры — у каждого будут свои герои, диалоги и воспоминания.")
+        Card(
+            Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Новая вселенная", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    title, { title = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text("Название истории") },
+                    singleLine = true
+                )
+                OutlinedTextField(
+                    description, { description = it },
+                    Modifier.fillMaxWidth(),
+                    label = { Text("Краткое описание мира") },
+                    minLines = 2,
+                    maxLines = 3
+                )
+                Button(
+                    onClick = { onCreate(title, description); title = ""; description = "" },
+                    enabled = title.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("＋  Создать историю") }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Сохранённые миры", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${stories.size}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (stories.isEmpty()) {
+            EmptyState("Пока здесь тихо", "Создай первую историю, чтобы добавить персонажей.")
+        } else {
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
+                items(stories, key = { it.id }) { story ->
+                    val active = story.id == selected
+                    Card(
+                        Modifier.fillMaxWidth().clickable { onSelect(story.id) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                Modifier.size(44.dp).background(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                                    RoundedCornerShape(15.dp)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("✧", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineSmall)
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(story.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Text(story.description.ifBlank { "Личная RP-вселенная" }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                Text(if (active) "Текущая история" else "Открыть историю", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                            }
+                            if (story.id != "default") {
+                                TextButton(onClick = { onDelete(story.id) }) { Text("Удалить") }
+                            }
                         }
                     }
                 }
@@ -228,7 +415,35 @@ private fun StoriesScreen(stories: List<RpStoryEntity>, selected: String, onSele
 }
 
 @Composable
-private fun CharactersScreen(storyId: String, characters: List<RpCharacterEntity>, onCreate: () -> Unit, onEdit: (RpCharacterEntity) -> Unit, onChat: (RpCharacterEntity) -> Unit, onDelete: (String) -> Unit, onImport: (String, (Boolean, String) -> Unit) -> Unit, onImportFile: () -> Unit, onExport: () -> Unit, onBack: () -> Unit) {
+private fun EmptyState(title: String, description: String) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("✦", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.headlineMedium)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+@Composable
+private fun CharactersScreen(
+    storyId: String,
+    characters: List<RpCharacterEntity>,
+    onCreate: () -> Unit,
+    onEdit: (RpCharacterEntity) -> Unit,
+    onChat: (RpCharacterEntity) -> Unit,
+    onDelete: (String) -> Unit,
+    onImport: (String, (Boolean, String) -> Unit) -> Unit,
+    onImportFile: () -> Unit,
+    onExport: () -> Unit,
+    onBack: () -> Unit
+) {
     var showImport by remember { mutableStateOf(false) }
     var importText by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
@@ -238,42 +453,62 @@ private fun CharactersScreen(storyId: String, characters: List<RpCharacterEntity
             title = { Text("Импорт персонажей") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Вставь JSON-объект или массив персонажей. Поддерживаются поля name, description, appearance, background, speechStyle и opening.")
-                    OutlinedTextField(importText, { importText = it }, label = { Text("JSON") }, minLines = 5, maxLines = 9)
+                    Text("Вставь JSON-объект или массив. Поля: name, description, appearance, background, speechStyle и opening.")
+                    OutlinedTextField(importText, { importText = it }, Modifier.fillMaxWidth(), label = { Text("JSON") }, minLines = 5, maxLines = 9)
                     importError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
-            confirmButton = { TextButton(onClick = {
-                onImport(importText) { success, message ->
-                    if (success) { showImport = false; importText = ""; importError = null }
-                    else importError = message
-                }
-            }) { Text("Импортировать") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    onImport(importText) { success, message ->
+                        if (success) { showImport = false; importText = ""; importError = null }
+                        else importError = message
+                    }
+                }) { Text("Импортировать") }
+            },
             dismissButton = { TextButton(onClick = { showImport = false }) { Text("Отмена") } }
         )
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Персонажи", style = MaterialTheme.typography.headlineSmall)
-            TextButton(onClick = onBack) { Text("Истории") }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            SectionHeading("Персонажи", "Собери состав героев для этой истории.")
+            TextButton(onClick = onBack) { Text("← Истории") }
         }
-        Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) { Text("＋ Новый персонаж") }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton(onClick = { showImport = true; importError = null }, modifier = Modifier.weight(1f)) { Text("Вставить JSON") }
-            OutlinedButton(onClick = onImportFile, modifier = Modifier.weight(1f)) { Text("Из файла") }
-            OutlinedButton(onClick = onExport, modifier = Modifier.weight(1f)) { Text("Экспорт") }
+        Button(onClick = onCreate, modifier = Modifier.fillMaxWidth()) { Text("＋  Создать персонажа") }
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                TextButton(onClick = { showImport = true; importError = null }) { Text("Вставить JSON") }
+                TextButton(onClick = onImportFile) { Text("Из файла") }
+                TextButton(onClick = onExport) { Text("Экспорт") }
+            }
         }
-        if (characters.isEmpty()) Text("В этой истории пока нет персонажей.", color = Muted)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(characters, key = { it.id }) { character ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(character.name, style = MaterialTheme.typography.titleMedium)
-                        Text(character.description.ifBlank { "Описание не заполнено" }, color = Muted, maxLines = 2)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { onChat(character) }, modifier = Modifier.weight(1f)) { Text("Открыть RP") }
-                            OutlinedButton(onClick = { onEdit(character) }) { Text("Изменить") }
-                            TextButton(onClick = { onDelete(character.id) }) { Text("Удалить") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Твои герои", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${characters.size}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (characters.isEmpty()) {
+            EmptyState("Герои ещё не созданы", "Добавь персонажа вручную или найди его во вселенной Fandom.")
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                items(characters, key = { it.id }) { character ->
+                    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    Modifier.size(42.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(14.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) { Text("♙", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge) }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(character.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                    Text(character.description.ifBlank { "Описание пока не заполнено" }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Button(onClick = { onChat(character) }, Modifier.weight(1f)) { Text("Начать RP") }
+                                OutlinedButton(onClick = { onEdit(character) }) { Text("Изменить") }
+                                TextButton(onClick = { onDelete(character.id) }) { Text("Удалить") }
+                            }
                         }
                     }
                 }
@@ -281,30 +516,56 @@ private fun CharactersScreen(storyId: String, characters: List<RpCharacterEntity
         }
     }
 }
-
 @Composable
-private fun CharacterEditor(character: RpCharacterEntity?, onSave: (String, String, String, String, String, String) -> Unit, onBack: () -> Unit) {
+private fun CharacterEditor(
+    character: RpCharacterEntity?,
+    onSave: (String, String, String, String, String, String) -> Unit,
+    onBack: () -> Unit
+) {
     var name by remember(character?.id) { mutableStateOf(character?.name ?: "") }
     var description by remember(character?.id) { mutableStateOf(character?.description ?: "") }
     var appearance by remember(character?.id) { mutableStateOf(character?.appearance ?: "") }
     var background by remember(character?.id) { mutableStateOf(character?.background ?: "") }
     var speech by remember(character?.id) { mutableStateOf(character?.speechStyle ?: "") }
     var opening by remember(character?.id) { mutableStateOf(character?.opening ?: "") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (character == null) "Новый персонаж" else "Редактирование персонажа", style = MaterialTheme.typography.headlineSmall)
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Имя") }, singleLine = true) }
-            item { OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Характер и личность") }, minLines = 3) }
-            item { OutlinedTextField(appearance, { appearance = it }, Modifier.fillMaxWidth(), label = { Text("Внешность") }, minLines = 2) }
-            item { OutlinedTextField(background, { background = it }, Modifier.fillMaxWidth(), label = { Text("Биография и прошлое") }, minLines = 3) }
-            item { OutlinedTextField(speech, { speech = it }, Modifier.fillMaxWidth(), label = { Text("Манера речи") }, minLines = 2) }
-            item { OutlinedTextField(opening, { opening = it }, Modifier.fillMaxWidth(), label = { Text("Начало сцены") }, minLines = 3) }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeading(if (character == null) "Новый персонаж" else "Карточка персонажа", "Опиши личность, внешний вид и то, как начинается ваша история.")
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Основное", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Имя персонажа") }, singleLine = true)
+                        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Характер и личность") }, minLines = 3)
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Портрет героя", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(appearance, { appearance = it }, Modifier.fillMaxWidth(), label = { Text("Внешность") }, minLines = 2)
+                        OutlinedTextField(background, { background = it }, Modifier.fillMaxWidth(), label = { Text("Биография и прошлое") }, minLines = 3)
+                        OutlinedTextField(speech, { speech = it }, Modifier.fillMaxWidth(), label = { Text("Манера речи") }, minLines = 2)
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Начало истории", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(opening, { opening = it }, Modifier.fillMaxWidth(), label = { Text("Первая сцена") }, minLines = 3)
+                    }
+                }
+            }
         }
-        Button(onClick = { onSave(name.trim(), description, appearance, background, speech, opening) }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Сохранить") }
-        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Назад") }
+        Button(onClick = { onSave(name.trim(), description, appearance, background, speech, opening) }, enabled = name.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            Text("Сохранить персонажа")
+        }
+        OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Отмена") }
     }
 }
-
 @Composable
 private fun ChatScreen(
     character: RpCharacterEntity,
@@ -314,84 +575,158 @@ private fun ChatScreen(
 ) {
     val messages by vm.messages(character.id).collectAsStateWithLifecycle(emptyList())
     val generation by vm.generationState(character.id).collectAsStateWithLifecycle(ChatGenerationState())
-    var draft by remember { mutableStateOf("") }
+    var draft by rememberSaveable(character.id) { mutableStateOf("") }
 
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(character.name, style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(character.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
-                    activeModelName?.let { "Локальная модель: $it" } ?: "Модель не выбрана · открой раздел «Модели»",
-                    color = Muted,
+                    activeModelName?.let { "●  $it" } ?: "Модель не выбрана",
+                    color = if (activeModelName == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall
                 )
-                if (activeModelName == null) {
-                    Text("Чтобы начать RP, вернись назад и импортируй GGUF в разделе «Модели».", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+            }
+            TextButton(onClick = onBack) { Text("← Назад") }
+        }
+        if (activeModelName == null) {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Text(
+                    "Чтобы начать диалог, сначала добавь GGUF-модель в разделе «Модели».",
+                    Modifier.padding(12.dp),
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = PaddingValues(vertical = 5.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    EmptyState("Начни разговор", "Напиши первое сообщение — персонаж ответит с учётом своей карточки и истории.")
                 }
             }
-            TextButton(onClick = onBack) { Text("Назад") }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(messages, key = { it.id }) { msg ->
-                Card(
+                Row(
                     Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surface
-                    )
+                    horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start
                 ) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(if (msg.fromUser) "Ты" else character.name, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(msg.text)
+                    Card(
+                        Modifier.widthIn(max = 320.dp),
+                        shape = RoundedCornerShape(
+                            topStart = 20.dp,
+                            topEnd = 20.dp,
+                            bottomStart = if (msg.fromUser) 20.dp else 5.dp,
+                            bottomEnd = if (msg.fromUser) 5.dp else 20.dp
+                        ),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (msg.fromUser) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surface
+                        )
+                    ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                if (msg.fromUser) "Ты" else character.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(msg.text, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
             if (generation.isGenerating) {
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("Персонаж обдумывает ответ…", color = Muted)
+                        Text("Персонаж пишет ответ…", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
         generation.error?.let { error ->
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            ) {
+                Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
             }
         }
-        OutlinedTextField(
-            draft, { draft = it }, Modifier.fillMaxWidth(),
-            label = { Text("Сообщение") }, maxLines = 4,
-            enabled = !generation.isGenerating
-        )
-        Button(
-            onClick = { vm.sendMessage(character, draft); draft = "" },
-            enabled = draft.isNotBlank() && activeModelName != null && !generation.isGenerating,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(if (generation.isGenerating) "Генерация…" else "Отправить")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                draft, { draft = it },
+                Modifier.weight(1f),
+                label = { Text("Твоё сообщение") },
+                maxLines = 4,
+                enabled = !generation.isGenerating && activeModelName != null
+            )
+            Button(
+                onClick = { vm.sendMessage(character, draft); draft = "" },
+                enabled = draft.isNotBlank() && activeModelName != null && !generation.isGenerating,
+                modifier = Modifier.height(56.dp),
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
+            ) { Text("➤") }
         }
     }
 }
-
 @Composable
 private fun ModelsScreen(
     models: List<LocalModelEntity>,
     activeModelId: String?,
+    downloadProgress: Float?,
+    onDownloadRecommended: () -> Unit,
     onImport: () -> Unit,
     onSelect: (String) -> Unit,
     onDelete: (LocalModelEntity) -> Unit
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Локальные GGUF-модели", style = MaterialTheme.typography.headlineSmall)
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Локальные нейросети", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Phoenix RP запускает выбранную модель локально на устройстве через llama.cpp. Скорость зависит от размера модели и памяти телефона.",
+            "Модель работает прямо на телефоне. После первой загрузки интернет для RP-диалогов не нужен.",
             color = Muted
         )
-        Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать GGUF") }
-        if (models.isEmpty()) Text("Модели ещё не добавлены.", color = Muted)
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("Qwen 2.5 · 1.5B Instruct", style = MaterialTheme.typography.titleMedium)
+                Text("GGUF Q4_K_M · около 986 МБ · Apache 2.0", color = Muted)
+                Text("Рекомендуемая стартовая модель для устройств с 8 ГБ оперативной памяти. Фактическая скорость зависит от процессора и свободной памяти.")
+                if (downloadProgress != null) {
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Загрузка: ${(downloadProgress * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
+                }
+                Button(
+                    onClick = onDownloadRecommended,
+                    enabled = downloadProgress == null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (downloadProgress == null) "Скачать рекомендуемую модель" else "Загрузка модели…")
+                }
+                Text(
+                    "Источник: Hugging Face · bartowski/Qwen2.5-1.5B-Instruct-GGUF",
+                    color = Muted,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать свою GGUF-модель") }
+        Text("Установленные модели", style = MaterialTheme.typography.titleMedium)
+        if (models.isEmpty()) Text("Пока нет загруженных моделей.", color = Muted)
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(models, key = { it.id }) { model ->
                 val selected = model.id == activeModelId
                 Card(
@@ -418,23 +753,39 @@ private fun ModelsScreen(
         }
     }
 }
-
 @Composable
 private fun MemoryScreen(storyId: String, vm: PhoenixViewModel) {
     val memories by vm.memories(storyId).collectAsStateWithLifecycle(emptyList())
-    var note by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Долгосрочная память", style = MaterialTheme.typography.headlineSmall)
-        Text("Сохраняй важные факты, события и договорённости этой истории.", color = Muted)
-        OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Новая заметка") }, minLines = 3)
-        Button(onClick = { vm.addMemory(storyId, null, note); note = "" }, enabled = note.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Сохранить в память") }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(memories, key = { it.id }) { memory ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(memory.content)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { vm.deleteMemory(memory.id) }) { Text("Удалить заметку") }
+    var note by rememberSaveable(storyId) { mutableStateOf("") }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SectionHeading("Память истории", "Сохраняй важные события и факты, которые персонажам стоит помнить.")
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Новая заметка", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("Что важно запомнить?") }, minLines = 3)
+                Button(
+                    onClick = { vm.addMemory(storyId, null, note); note = "" },
+                    enabled = note.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("＋  Сохранить воспоминание") }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Сохранённые заметки", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("${memories.size}", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+        }
+        if (memories.isEmpty()) {
+            EmptyState("Память пока пуста", "Добавленные заметки будут включаться в контекст RP-диалогов.")
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(memories, key = { it.id }) { memory ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.Top) {
+                            Text("✧", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(memory.content, style = MaterialTheme.typography.bodyMedium)
+                                TextButton(onClick = { vm.deleteMemory(memory.id) }, contentPadding = PaddingValues(0.dp)) { Text("Удалить заметку") }
+                            }
                         }
                     }
                 }
@@ -442,53 +793,256 @@ private fun MemoryScreen(storyId: String, vm: PhoenixViewModel) {
         }
     }
 }
-
 @Composable
 private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var article by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var wikiUrl by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var articleUrl by rememberSaveable { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<FandomSearchResult>>(emptyList()) }
+    var loadedArticle by remember { mutableStateOf<ImportedReference?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var isSearching by remember { mutableStateOf(false) }
+    var isLoadingArticle by remember { mutableStateOf(false) }
+    var draftName by rememberSaveable { mutableStateOf("") }
+    var draftDescription by rememberSaveable { mutableStateOf("") }
+    var draftAppearance by rememberSaveable { mutableStateOf("") }
+    var draftBackground by rememberSaveable { mutableStateOf("") }
+    var draftSpeech by rememberSaveable { mutableStateOf("") }
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Text("Импорт Fandom", style = MaterialTheme.typography.headlineSmall)
-        Text("Вставь ссылку на статью — Phoenix RP попробует загрузить её текст через MediaWiki API. Также можно вставить текст вручную.", color = Muted)
-        OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("Название статьи (необязательно)") }, singleLine = true)
-        OutlinedTextField(url, { url = it; error = null }, Modifier.fillMaxWidth(), label = { Text("URL Fandom") }, singleLine = true)
-        OutlinedButton(
-            onClick = {
-                isLoading = true
-                error = null
-                scope.launch {
-                    FandomTextImporter.fetchFromUrl(url).onSuccess {
-                        title = it.title
-                        url = it.sourceUrl
-                        article = it.text
-                    }.onFailure { error = it.message ?: "Не удалось загрузить статью." }
-                    isLoading = false
-                }
-            },
-            enabled = url.isNotBlank() && !isLoading,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            else Text("Загрузить статью по ссылке")
+    LaunchedEffect(loadedArticle) {
+        loadedArticle?.let { article ->
+            runCatching { FandomCharacterParser.parse(article) }.onSuccess { parsed ->
+                draftName = parsed.name
+                draftDescription = parsed.description
+                draftAppearance = parsed.appearance
+                draftBackground = parsed.background
+                draftSpeech = parsed.speechStyle
+            }
         }
-        OutlinedTextField(article, { article = it }, Modifier.weight(1f).fillMaxWidth(), label = { Text("Текст статьи") }, minLines = 5)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(
-            onClick = {
-                FandomTextImporter.fromPastedText(title, url, article)
-                    .onSuccess {
-                        vm.addMemory(storyId, null, "${it.title}\nИсточник: ${it.sourceUrl}\n${it.text}", "fandom")
-                        title = ""; url = ""; article = ""; error = null
+    }
+
+    fun loadArticle(url: String) {
+        if (isLoadingArticle) return
+        isLoadingArticle = true
+        error = null
+        articleUrl = url
+        scope.launch {
+            FandomTextImporter.fetchFromUrl(url).fold(
+                onSuccess = { loadedArticle = it },
+                onFailure = { error = it.message ?: "Не удалось загрузить статью." }
+            )
+            isLoadingArticle = false
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionHeading("Импорт из Fandom", "Найди героя в нужной вселенной. Phoenix RP подготовит редактируемую карточку персонажа.")
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+            contentPadding = PaddingValues(bottom = 8.dp)
+        ) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("1. Выбери вселенную", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            wikiUrl, { wikiUrl = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Адрес wiki") },
+                            placeholder = { Text("https://название.fandom.com") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            query, { query = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Имя персонажа") },
+                            singleLine = true
+                        )
+                        Button(
+                            onClick = {
+                                isSearching = true
+                                error = null
+                                results = emptyList()
+                                scope.launch {
+                                    FandomApiClient.search(wikiUrl, query).fold(
+                                        onSuccess = { found ->
+                                            results = found
+                                            if (found.isEmpty()) error = "По этому запросу ничего не найдено."
+                                        },
+                                        onFailure = { error = it.message ?: "Не удалось выполнить поиск." }
+                                    )
+                                    isSearching = false
+                                }
+                            },
+                            enabled = wikiUrl.isNotBlank() && query.trim().length >= 2 && !isSearching,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSearching) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("⌕  Найти персонажа")
+                        }
                     }
-                    .onFailure { error = it.message }
-            },
-            enabled = article.isNotBlank() && !isLoading,
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Сохранить в память истории") }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Или вставь ссылку на статью", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        OutlinedTextField(
+                            articleUrl, { articleUrl = it; error = null },
+                            Modifier.fillMaxWidth(),
+                            label = { Text("Ссылка Fandom") },
+                            singleLine = true
+                        )
+                        OutlinedButton(
+                            onClick = { loadArticle(articleUrl) },
+                            enabled = articleUrl.isNotBlank() && !isLoadingArticle,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isLoadingArticle) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else Text("Загрузить статью")
+                        }
+                    }
+                }
+            }
+            error?.let { message ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text(message, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            if (results.isNotEmpty()) {
+                item { Text("Результаты поиска", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+                items(results, key = { it.pageUrl }) { result ->
+                    Card(
+                        Modifier.fillMaxWidth().clickable(enabled = !isLoadingArticle) { loadArticle(result.pageUrl) }
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(13.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(38.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.13f), RoundedCornerShape(13.dp)),
+                                contentAlignment = Alignment.Center
+                            ) { Text("⌕", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleLarge) }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(result.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                if (result.snippet.isNotBlank()) Text(result.snippet, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                                Text("Нажми, чтобы открыть статью", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+            loadedArticle?.let { article ->
+                val parsed = runCatching { FandomCharacterParser.parse(article) }.getOrNull()
+                item {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("2. Проверь карточку", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(article.title, style = MaterialTheme.typography.titleLarge)
+                            Text("Источник: ${article.sourceUrl}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                            if (parsed == null) {
+                                Text("Не удалось разобрать статью. Попробуй другую страницу Fandom.", color = MaterialTheme.colorScheme.error)
+                            } else {
+                                OutlinedTextField(draftName, { draftName = it }, Modifier.fillMaxWidth(), label = { Text("Имя персонажа") }, singleLine = true)
+                                OutlinedTextField(draftDescription, { draftDescription = it }, Modifier.fillMaxWidth(), label = { Text("Характер и описание") }, minLines = 4)
+                                OutlinedTextField(draftAppearance, { draftAppearance = it }, Modifier.fillMaxWidth(), label = { Text("Внешность") }, minLines = 2)
+                                OutlinedTextField(draftBackground, { draftBackground = it }, Modifier.fillMaxWidth(), label = { Text("Биография и прошлое") }, minLines = 3)
+                                OutlinedTextField(draftSpeech, { draftSpeech = it }, Modifier.fillMaxWidth(), label = { Text("Манера речи") }, minLines = 2)
+                                Button(
+                                    onClick = {
+                                        val edited = parsed.copy(
+                                            name = draftName.trim(),
+                                            description = draftDescription.trim(),
+                                            appearance = draftAppearance.trim(),
+                                            background = draftBackground.trim(),
+                                            speechStyle = draftSpeech.trim()
+                                        )
+                                        vm.importFandomCharacter(storyId, edited) { success, message ->
+                                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_LONG).show()
+                                            if (success) {
+                                                loadedArticle = null
+                                                results = emptyList()
+                                                query = ""
+                                                articleUrl = ""
+                                            } else error = message
+                                        }
+                                    },
+                                    enabled = draftName.isNotBlank(),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("＋  Добавить персонажа в историю") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+private suspend fun downloadRecommendedModel(
+    context: Context,
+    onProgress: (Float) -> Unit
+): LocalModelEntity = withContext(Dispatchers.IO) {
+    val expectedBytes = 986_000_000L
+    val availableBytes = StatFs(context.filesDir.absolutePath).availableBytes
+    require(availableBytes > expectedBytes + 250_000_000L) {
+        "Недостаточно свободного места. Освободи не менее 1,3 ГБ и повтори загрузку."
+    }
+
+    val directory = File(context.filesDir, "models").apply { mkdirs() }
+    val partial = File(directory, "qwen2.5-1.5b-instruct-q4_k_m.gguf.part")
+    val destination = File(directory, "qwen2.5-1.5b-instruct-q4_k_m.gguf")
+    val url = URL("https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
+    val connection = (url.openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 20_000
+        readTimeout = 120_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "PhoenixRP/1.0 Android model downloader")
+    }
+
+    try {
+        require(connection.responseCode in 200..299) {
+            "Сервер моделей вернул HTTP ${connection.responseCode}."
+        }
+        val total = connection.contentLengthLong
+        connection.inputStream.use { input ->
+            partial.outputStream().buffered().use { output ->
+                val buffer = ByteArray(1024 * 1024)
+                var downloaded = 0L
+                var count: Int
+                while (input.read(buffer).also { count = it } >= 0) {
+                    if (count == 0) continue
+                    output.write(buffer, 0, count)
+                    downloaded += count
+                    if (total > 0 && downloaded % (4L * 1024 * 1024) < count) {
+                        val value = (downloaded.toFloat() / total).coerceIn(0f, 0.99f)
+                        withContext(kotlinx.coroutines.Dispatchers.Main) { onProgress(value) }
+                    }
+                }
+                output.flush()
+            }
+        }
+        require(partial.length() > 900_000_000L) {
+            "Загруженный файл неполный. Проверь подключение и повтори загрузку."
+        }
+        if (destination.exists()) destination.delete()
+        check(partial.renameTo(destination)) { "Не удалось сохранить файл модели." }
+        val info = dev.cr1stalik.phoenixrp.domain.GgufModelInspector.inspect(destination)
+        check(info.isGguf) { info.warning ?: "Файл не прошёл проверку GGUF." }
+        withContext(kotlinx.coroutines.Dispatchers.Main) { onProgress(1f) }
+        LocalModelEntity(
+            UUID.randomUUID().toString(),
+            "Qwen 2.5 1.5B Instruct Q4_K_M",
+            destination.absolutePath,
+            info.sizeBytes
+        )
+    } catch (error: Throwable) {
+        partial.delete()
+        destination.delete()
+        throw error
+    } finally {
+        connection.disconnect()
     }
 }
