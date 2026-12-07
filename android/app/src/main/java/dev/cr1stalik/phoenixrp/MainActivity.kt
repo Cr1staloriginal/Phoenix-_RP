@@ -386,9 +386,25 @@ private fun ModelsScreen(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Локальные GGUF-модели", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Phoenix RP запускает выбранную модель локально на устройстве через llama.cpp. Скорость зависит от размера модели и памяти телефона.",
+            "Phoenix RP запускает выбранную модель локально на устройстве через llama.cpp. Можно импортировать несколько GGUF-моделей и переключаться между ними.",
             color = Muted
         )
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Модели, которые можно попробовать", style = MaterialTheme.typography.titleSmall)
+                Text("Qwen 2.5 / Qwen 3 · 0.5B–1.7B", color = MaterialTheme.colorScheme.primary)
+                Text("Llama 3.2 · 1B", color = MaterialTheme.colorScheme.primary)
+                Text("Gemma 2 / Gemma 3 · 1B", color = MaterialTheme.colorScheme.primary)
+                Text("SmolLM2 · 360M–1.7B", color = MaterialTheme.colorScheme.primary)
+                Text("TinyLlama · 1.1B", color = MaterialTheme.colorScheme.primary)
+                Text("Phi-3.5 Mini · 3.8B (требовательнее к памяти)", color = MaterialTheme.colorScheme.primary)
+                Text(
+                    "Это семейства для импорта, а не встроенные загрузки. Нужен файл GGUF с поддерживаемым llama.cpp шаблоном чата. Совместимость конкретной модели проверяется при запуске.",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать GGUF") }
         if (models.isEmpty()) Text("Модели ещё не добавлены.", color = Muted)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
