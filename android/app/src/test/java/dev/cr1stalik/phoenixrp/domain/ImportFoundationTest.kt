@@ -50,6 +50,16 @@ class ImportFoundationTest {
     }
 
     @Test
+    fun encodedRussianFandomTitleIsDecodedBeforeApiRequest() {
+        assertTrue(decodeFandomPageTitle("/wiki/%D0%9A%D0%B0%D0%B9%D0%BB_%D0%9A%D1%80%D0%B5%D0%B9%D0%BD") == "Кайл Крейн")
+    }
+
+    @Test
+    fun plusInFandomTitleIsNotConvertedToSpace() {
+        assertTrue(decodeFandomPageTitle("/wiki/C%2B%2B") == "C++")
+    }
+
+    @Test
     fun fandomTextNeedsEnoughContentAndKeepsSource() {
         val result = FandomTextImporter.fromPastedText(
             "Lore",
