@@ -52,6 +52,36 @@ jobs:
         working-directory: android
         run: gradle assembleDebug
 
+      - name: Run Android emulator smoke tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            mkdir -p android/app/build/diagnostics
+            adb logcat -c
+            TEST_EXIT=0
+            (cd android && gradle connectedDebugAndroidTest) || TEST_EXIT=$?
+            adb logcat -d -v threadtime > android/app/build/diagnostics/emulator-logcat.txt
+            adb shell dumpsys activity processes > android/app/build/diagnostics/emulator-processes.txt
+            exit "$TEST_EXIT"
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+
+      - name: Upload Android test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phoenix-rp-android-test-diagnostics
+          path: |
+            android/app/build/diagnostics/
+            android/app/build/reports/androidTests/connected/debug/
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Prepare installable APK
         env:
           PHOENIX_KEYSTORE_BASE64: ${{ secrets.PHOENIX_KEYSTORE_BASE64 }}
@@ -83,7 +113,7 @@ jobs:
       - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: phoenix-rp-debug-apk
+          name: phoenix-rp-1.0.0-test-apk
           path: android/app/build/outputs/apk/debug/phoenix-rp.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 90
