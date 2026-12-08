@@ -1,6 +1,7 @@
 package dev.cr1stalik.phoenixrp
 
 import android.os.Bundle
+import android.app.ActivityManager
 import android.content.Context
 import android.os.StatFs
 import androidx.activity.ComponentActivity
@@ -25,6 +26,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.cr1stalik.phoenixrp.data.*
 import dev.cr1stalik.phoenixrp.domain.GgufModelInspector
+import dev.cr1stalik.phoenixrp.domain.LocalModelCatalog
+import dev.cr1stalik.phoenixrp.domain.LocalModelPreset
 import dev.cr1stalik.phoenixrp.domain.FandomTextImporter
 import dev.cr1stalik.phoenixrp.domain.FandomApiClient
 import dev.cr1stalik.phoenixrp.domain.FandomCharacterParser
@@ -144,6 +147,14 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
     val activeModelId by vm.activeModelId.collectAsStateWithLifecycle()
     val appScope = rememberCoroutineScope()
     var modelDownloadProgress by remember { mutableStateOf<Float?>(null) }
+    var downloadingModelId by remember { mutableStateOf<String?>(null) }
+    val recommendedModel = remember(context) {
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(memoryInfo)
+        val freeStorage = StatFs(context.filesDir.absolutePath).availableBytes
+        LocalModelCatalog.recommend(memoryInfo.totalMem, freeStorage)
+    }
     var storyId by rememberSaveable { mutableStateOf("default") }
     var screen by rememberSaveable { mutableStateOf("stories") }
     var activeCharacter by remember { mutableStateOf<RpCharacterEntity?>(null) }
@@ -234,21 +245,25 @@ private fun PhoenixApp(vm: PhoenixViewModel = viewModel()) {
                                 onBack = { screen = "characters" }
                             )
                             "models" -> ModelsScreen(
-                                models,
+                                models = models,
                                 activeModelId = activeModelId,
+                                recommendedModel = recommendedModel,
                                 downloadProgress = modelDownloadProgress,
-                                onDownloadRecommended = {
-                                    if (modelDownloadProgress == null) appScope.launch {
+                                downloadingModelId = downloadingModelId,
+                                onDownloadPreset = { preset ->
+                                    if (downloadingModelId == null) appScope.launch {
+                                        downloadingModelId = preset.id
                                         modelDownloadProgress = 0f
                                         runCatching {
-                                            downloadRecommendedModel(context) { modelDownloadProgress = it }
+                                            downloadModel(context, preset) { modelDownloadProgress = it }
                                         }.onSuccess { model ->
                                             vm.addModel(model)
-                                            android.widget.Toast.makeText(context, "Qwen 2.5 загружена и выбрана активной моделью.", android.widget.Toast.LENGTH_LONG).show()
+                                            android.widget.Toast.makeText(context, "${preset.title} загружена и выбрана активной моделью.", android.widget.Toast.LENGTH_LONG).show()
                                         }.onFailure {
                                             android.widget.Toast.makeText(context, it.message ?: "Не удалось загрузить модель.", android.widget.Toast.LENGTH_LONG).show()
                                         }
                                         modelDownloadProgress = null
+                                        downloadingModelId = null
                                     }
                                 },
                                 onImport = { openModel.launch(arrayOf("application/octet-stream", "*/*")) },
@@ -685,66 +700,56 @@ private fun ChatScreen(
 private fun ModelsScreen(
     models: List<LocalModelEntity>,
     activeModelId: String?,
+    recommendedModel: LocalModelPreset,
     downloadProgress: Float?,
-    onDownloadRecommended: () -> Unit,
+    downloadingModelId: String?,
+    onDownloadPreset: (LocalModelPreset) -> Unit,
     onImport: () -> Unit,
     onSelect: (String) -> Unit,
     onDelete: (LocalModelEntity) -> Unit
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text("Локальные нейросети", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Модель работает прямо на телефоне. После первой загрузки интернет для RP-диалогов не нужен.",
-            color = Muted
-        )
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text("Qwen 2.5 · 1.5B Instruct", style = MaterialTheme.typography.titleMedium)
-                Text("GGUF Q4_K_M · около 986 МБ · Apache 2.0", color = Muted)
-                Text("Рекомендуемая стартовая модель для устройств с 8 ГБ оперативной памяти. Фактическая скорость зависит от процессора и свободной памяти.")
-                if (downloadProgress != null) {
-                    LinearProgressIndicator(
-                        progress = { downloadProgress },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text("Загрузка: ${(downloadProgress * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
-                }
-                Button(
-                    onClick = onDownloadRecommended,
-                    enabled = downloadProgress == null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (downloadProgress == null) "Скачать рекомендуемую модель" else "Загрузка модели…")
-                }
-                Text(
-                    "Источник: Hugging Face · bartowski/Qwen2.5-1.5B-Instruct-GGUF",
-                    color = Muted,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать свою GGUF-модель") }
-        Text("Установленные модели", style = MaterialTheme.typography.titleMedium)
-        if (models.isEmpty()) Text("Пока нет загруженных моделей.", color = Muted)
+        Text("Три готовых варианта Qwen3 и импорт собственных GGUF-моделей. После загрузки локальная генерация работает без интернета.", color = Muted)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(models, key = { it.id }) { model ->
-                val selected = model.id == activeModelId
+            items(LocalModelCatalog.presets, key = { it.id }) { preset ->
                 Card(
                     Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
-                    )
+                    colors = CardDefaults.cardColors(containerColor = if (preset.id == recommendedModel.id) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
                 ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(preset.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            if (preset.id == recommendedModel.id) Text("Для устройства", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(preset.tier, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        Text(preset.description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        Text("GGUF Q4_K_M · около ${String.format("%.2f", preset.approximateBytes / 1_000_000_000.0)} ГБ", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        if (downloadingModelId == preset.id && downloadProgress != null) {
+                            LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
+                            Text("Загрузка: ${(downloadProgress * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
+                        }
+                        Button(onClick = { onDownloadPreset(preset) }, enabled = downloadingModelId == null, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (downloadingModelId == preset.id) "Загрузка…" else "Скачать модель")
+                        }
+                    }
+                }
+            }
+            item {
+                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Импортировать свою GGUF-модель") }
+                Text("Установленные модели", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (models.isEmpty()) Text("Пока нет загруженных моделей.", color = Muted)
+            }
+            items(models, key = { it.id }) { model ->
+                val selected = model.id == activeModelId
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(model.name, style = MaterialTheme.typography.titleSmall)
                         Text(String.format("%.2f GB", model.sizeBytes / 1_000_000_000.0), color = Muted)
                         Text(if (selected) "Активная модель" else "Импортирована", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!selected) {
-                                Button(onClick = { onSelect(model.id) }, modifier = Modifier.weight(1f)) { Text("Выбрать") }
-                            } else {
-                                Text("Выбрана", Modifier.weight(1f).align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.primary)
-                            }
+                            if (!selected) Button(onClick = { onSelect(model.id) }, modifier = Modifier.weight(1f)) { Text("Выбрать") }
+                            else Text("Выбрана", Modifier.weight(1f).align(Alignment.CenterVertically), color = MaterialTheme.colorScheme.primary)
                             TextButton(onClick = { onDelete(model) }) { Text("Удалить") }
                         }
                     }
@@ -980,64 +985,55 @@ private fun FandomScreen(storyId: String, vm: PhoenixViewModel) {
         }
     }
 }
-private suspend fun downloadRecommendedModel(
+private suspend fun downloadModel(
     context: Context,
+    preset: LocalModelPreset,
     onProgress: (Float) -> Unit
 ): LocalModelEntity = withContext(Dispatchers.IO) {
-    val expectedBytes = 986_000_000L
     val availableBytes = StatFs(context.filesDir.absolutePath).availableBytes
-    require(availableBytes > expectedBytes + 250_000_000L) {
-        "Недостаточно свободного места. Освободи не менее 1,3 ГБ и повтори загрузку."
+    require(availableBytes > preset.approximateBytes + 300_000_000L) {
+        "Недостаточно свободного места для ${preset.title}. Освободи место и повтори загрузку."
     }
-
     val directory = File(context.filesDir, "models").apply { mkdirs() }
-    val partial = File(directory, "qwen2.5-1.5b-instruct-q4_k_m.gguf.part")
-    val destination = File(directory, "qwen2.5-1.5b-instruct-q4_k_m.gguf")
-    val url = URL("https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
-    val connection = (url.openConnection() as HttpURLConnection).apply {
+    val destination = File(directory, preset.fileName)
+    val partial = File(directory, "${preset.fileName}.part")
+    val connection = (URL(preset.downloadUrl).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 20_000
-        readTimeout = 120_000
+        readTimeout = 180_000
         instanceFollowRedirects = true
         setRequestProperty("User-Agent", "PhoenixRP/1.0 Android model downloader")
     }
-
     try {
-        require(connection.responseCode in 200..299) {
-            "Сервер моделей вернул HTTP ${connection.responseCode}."
-        }
+        require(connection.responseCode in 200..299) { "Сервер моделей вернул HTTP ${connection.responseCode}." }
         val total = connection.contentLengthLong
         connection.inputStream.use { input ->
             partial.outputStream().buffered().use { output ->
                 val buffer = ByteArray(1024 * 1024)
                 var downloaded = 0L
-                var count: Int
-                while (input.read(buffer).also { count = it } >= 0) {
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
                     if (count == 0) continue
                     output.write(buffer, 0, count)
                     downloaded += count
                     if (total > 0 && downloaded % (4L * 1024 * 1024) < count) {
                         val value = (downloaded.toFloat() / total).coerceIn(0f, 0.99f)
-                        withContext(kotlinx.coroutines.Dispatchers.Main) { onProgress(value) }
+                        withContext(Dispatchers.Main) { onProgress(value) }
                     }
                 }
                 output.flush()
             }
         }
-        require(partial.length() > 900_000_000L) {
+        require(partial.length() >= (preset.approximateBytes * 0.75).toLong()) {
             "Загруженный файл неполный. Проверь подключение и повтори загрузку."
         }
         if (destination.exists()) destination.delete()
         check(partial.renameTo(destination)) { "Не удалось сохранить файл модели." }
-        val info = dev.cr1stalik.phoenixrp.domain.GgufModelInspector.inspect(destination)
+        val info = GgufModelInspector.inspect(destination)
         check(info.isGguf) { info.warning ?: "Файл не прошёл проверку GGUF." }
-        withContext(kotlinx.coroutines.Dispatchers.Main) { onProgress(1f) }
-        LocalModelEntity(
-            UUID.randomUUID().toString(),
-            "Qwen 2.5 1.5B Instruct Q4_K_M",
-            destination.absolutePath,
-            info.sizeBytes
-        )
+        withContext(Dispatchers.Main) { onProgress(1f) }
+        LocalModelEntity(UUID.randomUUID().toString(), "${preset.title} Q4_K_M", destination.absolutePath, info.sizeBytes)
     } catch (error: Throwable) {
         partial.delete()
         destination.delete()
