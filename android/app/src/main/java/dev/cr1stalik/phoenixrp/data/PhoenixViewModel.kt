@@ -6,6 +6,7 @@ import dev.cr1stalik.phoenixrp.domain.LlamaCppEngine
 import dev.cr1stalik.phoenixrp.domain.LocalInferenceEngine
 import dev.cr1stalik.phoenixrp.domain.RpInferenceRequest
 import dev.cr1stalik.phoenixrp.domain.RpPromptBuilder
+import dev.cr1stalik.phoenixrp.domain.FandomCharacterDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -98,6 +99,24 @@ class PhoenixViewModel(application: Application) : AndroidViewModel(application)
   val background: String, val speechStyle: String, val opening: String
  )
 
+ fun importFandomCharacter(storyId: String, draft: FandomCharacterDraft, onResult: (Boolean, String) -> Unit) {
+  viewModelScope.launch {
+   runCatching {
+    val id = UUID.randomUUID().toString()
+    val character = RpCharacterEntity(
+     id, draft.name, draft.description, draft.opening,
+     storyId = storyId, appearance = draft.appearance,
+     background = draft.background, speechStyle = draft.speechStyle
+    )
+    val opening = RpMessageEntity(UUID.randomUUID().toString(), id, false, draft.opening)
+    dao.insertImportedCharacters(listOf(character), listOf(opening))
+   }.onSuccess {
+    onResult(true, "Персонаж «${draft.name}» импортирован в текущую историю.")
+   }.onFailure {
+    onResult(false, it.message ?: "Не удалось сохранить персонажа.")
+   }
+  }
+ }
  fun updateCharacter(character: RpCharacterEntity) { viewModelScope.launch { dao.insertCharacter(character) } }
  fun deleteCharacter(id: String) { viewModelScope.launch { dao.deleteMessages(id); dao.deleteMemoriesForCharacter(id); dao.deleteCharacter(id) } }
  fun sendMessage(character: RpCharacterEntity, text: String) {
@@ -115,7 +134,7 @@ class PhoenixViewModel(application: Application) : AndroidViewModel(application)
     check(inferenceEngine.isAvailable) { "Нативный движок llama.cpp недоступен в этой сборке Android." }
     dao.insertMessage(RpMessageEntity(UUID.randomUUID().toString(), character.id, true, clean))
     val request = buildInferenceRequest(character)
-    val answer = inferenceEngine.generate(selectedModel.filePath, request, 256).getOrThrow()
+    val answer = inferenceEngine.generate(selectedModel.filePath, request, 192).getOrThrow()
     dao.insertMessage(RpMessageEntity(UUID.randomUUID().toString(), character.id, false, answer))
     _generationStates.update { it + (character.id to ChatGenerationState()) }
    } catch (cancelled: CancellationException) {
@@ -169,6 +188,10 @@ class PhoenixViewModel(application: Application) : AndroidViewModel(application)
     } else setActiveModel(fallback.id)
    }
   }
+ }
+ override fun onCleared() {
+  inferenceEngine.unload()
+  super.onCleared()
  }
  private fun importLegacyPreferences() {
   viewModelScope.launch {
