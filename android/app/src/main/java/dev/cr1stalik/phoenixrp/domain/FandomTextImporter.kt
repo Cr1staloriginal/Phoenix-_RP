@@ -62,8 +62,10 @@ object FandomTextImporter {
 
 
 internal fun decodeFandomPageTitle(path: String): String {
-    require(path.startsWith("/wiki/")) { "Открой страницу статьи Fandom вида /wiki/Название." }
-    val encodedTitle = path.removePrefix("/wiki/").substringBefore('/')
+    val wikiMarker = "/wiki/"
+    val wikiIndex = path.indexOf(wikiMarker)
+    require(wikiIndex >= 0) { "Открой страницу статьи Fandom вида /wiki/Название или /ru/wiki/Название." }
+    val encodedTitle = path.substring(wikiIndex + wikiMarker.length).substringBefore('/')
     require(encodedTitle.isNotBlank()) { "Не удалось определить название статьи из ссылки." }
     return java.net.URLDecoder.decode(
         encodedTitle.replace("+", "%2B"),
