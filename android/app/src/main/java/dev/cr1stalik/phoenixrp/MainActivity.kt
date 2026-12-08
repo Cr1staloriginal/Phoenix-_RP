@@ -995,8 +995,9 @@ private suspend fun downloadModel(
         "Недостаточно свободного места для ${preset.title}. Освободи место и повтори загрузку."
     }
     val directory = File(context.filesDir, "models").apply { mkdirs() }
-    val destination = File(directory, preset.fileName)
-    val partial = File(directory, "${preset.fileName}.part")
+    val uniqueName = "${preset.fileName.removeSuffix(".gguf")}_${System.currentTimeMillis()}.gguf"
+    val destination = File(directory, uniqueName)
+    val partial = File(directory, "${uniqueName}.part")
     val connection = (URL(preset.downloadUrl).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 20_000
@@ -1006,7 +1007,7 @@ private suspend fun downloadModel(
     }
     try {
         require(connection.responseCode in 200..299) { "Сервер моделей вернул HTTP ${connection.responseCode}." }
-        val total = connection.contentLengthLong
+        val total = connection.contentLengthLong.takeIf { it > 0 } ?: preset.approximateBytes
         connection.inputStream.use { input ->
             partial.outputStream().buffered().use { output ->
                 val buffer = ByteArray(1024 * 1024)
@@ -1017,7 +1018,7 @@ private suspend fun downloadModel(
                     if (count == 0) continue
                     output.write(buffer, 0, count)
                     downloaded += count
-                    if (total > 0 && downloaded % (4L * 1024 * 1024) < count) {
+                    if (downloaded % (4L * 1024 * 1024) < count) {
                         val value = (downloaded.toFloat() / total).coerceIn(0f, 0.99f)
                         withContext(Dispatchers.Main) { onProgress(value) }
                     }
@@ -1025,7 +1026,7 @@ private suspend fun downloadModel(
                 output.flush()
             }
         }
-        require(partial.length() >= (preset.approximateBytes * 0.75).toLong()) {
+        require(partial.length() >= (preset.approximateBytes * 0.98).toLong()) {
             "Загруженный файл неполный. Проверь подключение и повтори загрузку."
         }
         if (destination.exists()) destination.delete()
