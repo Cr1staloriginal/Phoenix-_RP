@@ -19,7 +19,7 @@ include(FetchContent)
 FetchContent_Declare(
     llama_cpp
     GIT_REPOSITORY https://github.com/ggml-org/llama.cpp.git
-    GIT_TAG b4510
+    GIT_TAG b5401
     GIT_SHALLOW TRUE
     GIT_SUBMODULES_RECURSE TRUE
 )
