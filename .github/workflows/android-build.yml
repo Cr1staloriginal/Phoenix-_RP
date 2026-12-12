@@ -16,6 +16,10 @@ on:
       - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
+concurrency:
+  group: phoenix-rp-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
