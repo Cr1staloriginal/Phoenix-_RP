@@ -50,9 +50,13 @@ class LlamaCppEngine : LocalInferenceEngine {
     ): String
 
     companion object {
-        private val nativeLibraryLoaded: Boolean = runCatching {
-            System.loadLibrary("phoenix_llama")
-            true
-        }.getOrDefault(false)
+        // llama.cpp is a large native library. Load it on first actual use,
+        // not while the first screen and Room database are starting.
+        private val nativeLibraryLoaded: Boolean by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            runCatching {
+                System.loadLibrary("phoenix_llama")
+                true
+            }.getOrDefault(false)
+        }
     }
 }
