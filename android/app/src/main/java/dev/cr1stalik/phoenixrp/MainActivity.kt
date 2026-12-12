@@ -992,54 +992,100 @@ private suspend fun downloadModel(
 ): LocalModelEntity = withContext(Dispatchers.IO) {
     val availableBytes = StatFs(context.filesDir.absolutePath).availableBytes
     require(availableBytes > preset.approximateBytes + 300_000_000L) {
-        "Недостаточно свободного места для ${preset.title}. Освободи место и повтори загрузку."
+        "Недостаточно свободного места для ${preset.title}. Нужно примерно ${"%.2f".format(preset.approximateBytes / 1_000_000_000.0)} ГБ плюс место для проверки файла."
     }
+
     val directory = File(context.filesDir, "models").apply { mkdirs() }
     val uniqueName = "${preset.fileName.removeSuffix(".gguf")}_${System.currentTimeMillis()}.gguf"
     val destination = File(directory, uniqueName)
     val partial = File(directory, "${uniqueName}.part")
-    val connection = (URL(preset.downloadUrl).openConnection() as HttpURLConnection).apply {
-        requestMethod = "GET"
-        connectTimeout = 20_000
-        readTimeout = 180_000
-        instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "PhoenixRP/1.0 Android model downloader")
-    }
-    try {
-        require(connection.responseCode in 200..299) { "Сервер моделей вернул HTTP ${connection.responseCode}." }
-        val total = connection.contentLengthLong.takeIf { it > 0 } ?: preset.approximateBytes
-        connection.inputStream.use { input ->
-            partial.outputStream().buffered().use { output ->
-                val buffer = ByteArray(1024 * 1024)
-                var downloaded = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    if (count == 0) continue
-                    output.write(buffer, 0, count)
-                    downloaded += count
-                    if (downloaded % (4L * 1024 * 1024) < count) {
-                        val value = (downloaded.toFloat() / total).coerceIn(0f, 0.99f)
-                        withContext(Dispatchers.Main) { onProgress(value) }
-                    }
-                }
-                output.flush()
-            }
-        }
-        require(partial.length() >= (preset.approximateBytes * 0.98).toLong()) {
-            "Загруженный файл неполный. Проверь подключение и повтори загрузку."
-        }
-        if (destination.exists()) destination.delete()
-        check(partial.renameTo(destination)) { "Не удалось сохранить файл модели." }
-        val info = GgufModelInspector.inspect(destination)
-        check(info.isGguf) { info.warning ?: "Файл не прошёл проверку GGUF." }
-        withContext(Dispatchers.Main) { onProgress(1f) }
-        LocalModelEntity(UUID.randomUUID().toString(), "${preset.title} Q4_K_M", destination.absolutePath, info.sizeBytes)
-    } catch (error: Throwable) {
+    val canonicalUrl = "https://huggingface.co/${preset.repository}/resolve/main/${preset.fileName}"
+    val urls = listOf(
+        preset.downloadUrl,
+        "$canonicalUrl?download=true",
+        "https://hf.co/${preset.repository}/resolve/main/${preset.fileName}?download=true"
+    ).distinct()
+    var lastError: Throwable? = null
+
+    for ((index, downloadUrl) in urls.withIndex()) {
         partial.delete()
         destination.delete()
-        throw error
-    } finally {
-        connection.disconnect()
+        val connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 30_000
+            readTimeout = 180_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "PhoenixRP/1.0 Android")
+            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("Accept-Encoding", "identity")
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+
+        try {
+            val responseCode = connection.responseCode
+            if (responseCode !in 200..299) {
+                val responseDetails = runCatching {
+                    (connection.errorStream ?: connection.inputStream)
+                        .bufferedReader()
+                        .use { it.readText().take(400) }
+                }.getOrNull().orEmpty()
+                val host = runCatching { URL(downloadUrl).host }.getOrDefault("сервер")
+                throw java.io.IOException(
+                    "HTTP $responseCode от $host.${connection.responseMessage.orEmpty()}" +
+                        if (responseDetails.isNotBlank()) " Ответ сервера: $responseDetails" else ""
+                )
+            }
+
+            val contentType = connection.contentType.orEmpty().lowercase()
+            require(!contentType.contains("text/html") && !contentType.contains("application/json")) {
+                "Вместо GGUF сервер вернул страницу или JSON ($contentType). Проверь ссылку на модель."
+            }
+
+            val total = connection.contentLengthLong.takeIf { it > 0 } ?: preset.approximateBytes
+            var downloaded = 0L
+            connection.inputStream.use { input ->
+                partial.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count == 0) continue
+                        output.write(buffer, 0, count)
+                        downloaded += count
+                        if (downloaded % (4L * 1024 * 1024) < count) {
+                            val value = (downloaded.toFloat() / total).coerceIn(0f, 0.99f)
+                            withContext(Dispatchers.Main) { onProgress(value) }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            require(partial.length() >= (preset.approximateBytes * 0.98).toLong()) {
+                "Файл модели скачан не полностью: ${partial.length()} байт из ожидаемых примерно ${preset.approximateBytes}. Повтори загрузку."
+            }
+            check(partial.renameTo(destination)) { "Не удалось сохранить загруженную модель." }
+
+            val info = GgufModelInspector.inspect(destination)
+            check(info.isGguf) { info.warning ?: "Загруженный файл не прошёл проверку формата GGUF." }
+            withContext(Dispatchers.Main) { onProgress(1f) }
+            return@withContext LocalModelEntity(
+                UUID.randomUUID().toString(),
+                "${preset.title} Q4_K_M",
+                destination.absolutePath,
+                info.sizeBytes
+            )
+        } catch (error: Throwable) {
+            lastError = error
+            partial.delete()
+            destination.delete()
+        } finally {
+            connection.disconnect()
+        }
     }
+
+    throw IllegalStateException(
+        "Не удалось загрузить ${preset.title} после ${urls.size} попыток. " +
+            (lastError?.message ?: "Неизвестная ошибка.")
+    )
 }
