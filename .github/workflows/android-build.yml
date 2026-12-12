@@ -1,4 +1,4 @@
-name: Phoenix RP Android CI
+name: Phoenix RP 1.0.0 CI
 
 on:
   push:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   test-and-build:
-    name: Test and build Phoenix RP
+    name: Test and package Phoenix RP 1.0.0
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -49,9 +49,9 @@ jobs:
         working-directory: android
         run: gradle testDebugUnitTest
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
-        run: gradle assembleDebug
+        run: gradle assembleRelease
 
       - name: Run Android emulator smoke tests
         uses: reactivecircus/android-emulator-runner@v2
@@ -83,9 +83,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          OUT="android/app/build/outputs/apk/debug/phoenix-rp.apk"
-          cp "$APK" "$OUT"
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          OUT="android/app/build/outputs/apk/release/Phoenix-RP-1.0.0.apk"
 
           if [[ -n "${PHOENIX_KEYSTORE_BASE64:-}" && -n "${PHOENIX_KEY_ALIAS:-}" && -n "${PHOENIX_KEYSTORE_PASSWORD:-}" && -n "${PHOENIX_KEY_PASSWORD:-}" ]]; then
             echo "$PHOENIX_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/phoenix-rp.jks"
@@ -99,7 +98,9 @@ jobs:
             mv "$RUNNER_TEMP/phoenix-rp-signed.apk" "$OUT"
             echo "APK signed with the persistent Phoenix RP key."
           else
-            echo "::warning::Signing secrets are missing. The APK uses the runner debug key and may not update an APK signed with a different key."
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$APK"
+            cp "$APK" "$OUT"
+            echo "::warning::Using this workflow runner's debug signing key. Configure PHOENIX_* secrets before future updates to preserve the app signing identity."
           fi
 
       - name: Upload installable APK
