@@ -1001,44 +1001,70 @@ private suspend fun downloadModel(
     val partial = File(directory, "${uniqueName}.part")
     val canonicalUrl = "https://huggingface.co/${preset.repository}/resolve/main/${preset.fileName}"
     val urls = listOf(
-        preset.downloadUrl,
         "$canonicalUrl?download=true",
-        "https://hf.co/${preset.repository}/resolve/main/${preset.fileName}?download=true"
+        canonicalUrl,
+        "https://huggingface.co/${preset.repository}/raw/main/${preset.fileName}"
     ).distinct()
-    var lastError: Throwable? = null
+    val attemptErrors = mutableListOf<String>()
 
-    for ((index, downloadUrl) in urls.withIndex()) {
+    fun openFollowingRedirects(startUrl: String): HttpURLConnection {
+        var currentUrl = URL(startUrl)
+        repeat(10) {
+            val connection = (currentUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 30_000
+                readTimeout = 180_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "PhoenixRP/1.0 Android")
+                setRequestProperty("Accept", "application/octet-stream")
+                setRequestProperty("Accept-Encoding", "identity")
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            val code = connection.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val location = connection.getHeaderField("Location")
+                    ?: run {
+                        connection.disconnect()
+                        throw java.io.IOException("Сервер вернул HTTP $code без адреса перенаправления.")
+                    }
+                val nextUrl = URL(currentUrl, location)
+                if (nextUrl.protocol != "https") {
+                    connection.disconnect()
+                    throw java.io.IOException("Сервер попытался перенаправить загрузку на небезопасное соединение.")
+                }
+                connection.disconnect()
+                currentUrl = nextUrl
+            } else {
+                return connection
+            }
+        }
+        throw java.io.IOException("Слишком много перенаправлений при загрузке модели.")
+    }
+
+    for (downloadUrl in urls) {
         partial.delete()
         destination.delete()
-        val connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 30_000
-            readTimeout = 180_000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "PhoenixRP/1.0 Android")
-            setRequestProperty("Accept", "application/octet-stream")
-            setRequestProperty("Accept-Encoding", "identity")
-            setRequestProperty("Cache-Control", "no-cache")
-        }
-
+        var connection: HttpURLConnection? = null
         try {
+            connection = openFollowingRedirects(downloadUrl)
             val responseCode = connection.responseCode
             if (responseCode !in 200..299) {
                 val responseDetails = runCatching {
                     (connection.errorStream ?: connection.inputStream)
                         .bufferedReader()
-                        .use { it.readText().take(400) }
+                        .use { it.readText().take(240) }
                 }.getOrNull().orEmpty()
-                val host = runCatching { URL(downloadUrl).host }.getOrDefault("сервер")
+                val host = runCatching { URL(connection.url.toString()).host }
+                    .getOrDefault("сервер")
                 throw java.io.IOException(
-                    "HTTP $responseCode от $host.${connection.responseMessage.orEmpty()}" +
-                        if (responseDetails.isNotBlank()) " Ответ сервера: $responseDetails" else ""
+                    "HTTP $responseCode от $host ${connection.responseMessage.orEmpty()}." +
+                        if (responseDetails.isNotBlank()) " Ответ: $responseDetails" else ""
                 )
             }
 
             val contentType = connection.contentType.orEmpty().lowercase()
             require(!contentType.contains("text/html") && !contentType.contains("application/json")) {
-                "Вместо GGUF сервер вернул страницу или JSON ($contentType). Проверь ссылку на модель."
+                "Сервер вернул не файл GGUF, а $contentType."
             }
 
             val total = connection.contentLengthLong.takeIf { it > 0 } ?: preset.approximateBytes
@@ -1062,12 +1088,12 @@ private suspend fun downloadModel(
             }
 
             require(partial.length() >= (preset.approximateBytes * 0.98).toLong()) {
-                "Файл модели скачан не полностью: ${partial.length()} байт из ожидаемых примерно ${preset.approximateBytes}. Повтори загрузку."
+                "Загрузка прервалась: получено ${partial.length()} байт из ожидаемых примерно ${preset.approximateBytes}."
             }
             check(partial.renameTo(destination)) { "Не удалось сохранить загруженную модель." }
 
             val info = GgufModelInspector.inspect(destination)
-            check(info.isGguf) { info.warning ?: "Загруженный файл не прошёл проверку формата GGUF." }
+            check(info.isGguf) { info.warning ?: "Файл не прошёл проверку формата GGUF." }
             withContext(Dispatchers.Main) { onProgress(1f) }
             return@withContext LocalModelEntity(
                 UUID.randomUUID().toString(),
@@ -1075,17 +1101,17 @@ private suspend fun downloadModel(
                 destination.absolutePath,
                 info.sizeBytes
             )
-        } catch (error: Throwable) {
-            lastError = error
+        } catch (error: Exception) {
             partial.delete()
             destination.delete()
+            attemptErrors += "${runCatching { URL(downloadUrl).host }.getOrDefault("сервер")}: ${error.message ?: error.javaClass.simpleName}"
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
     throw IllegalStateException(
-        "Не удалось загрузить ${preset.title} после ${urls.size} попыток. " +
-            (lastError?.message ?: "Неизвестная ошибка.")
+        "Не удалось загрузить ${preset.title}. Подробности: " +
+            attemptErrors.joinToString(" | ").take(900)
     )
 }
