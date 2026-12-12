@@ -27,7 +27,12 @@ android {
     }
 
     buildTypes {
-        release { isMinifyEnabled = false }
+        release {
+            isMinifyEnabled = false
+            // First public build remains installable without requiring a private
+            // keystore. Configure the four PHOENIX_* secrets for a permanent key.
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     compileOptions {
