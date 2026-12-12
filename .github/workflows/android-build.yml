@@ -103,10 +103,10 @@ jobs:
             echo "::warning::Using this workflow runner's debug signing key. Configure PHOENIX_* secrets before future updates to preserve the app signing identity."
           fi
 
-      - name: Upload installable APK
+      - name: Upload Phoenix RP 1.0.0 APK
         uses: actions/upload-artifact@v4
         with:
-          name: phoenix-rp-1.0.0-test-apk
-          path: android/app/build/outputs/apk/debug/phoenix-rp.apk
+          name: Phoenix-RP-1.0.0
+          path: android/app/build/outputs/apk/release/Phoenix-RP-1.0.0.apk
           if-no-files-found: error
           retention-days: 90
