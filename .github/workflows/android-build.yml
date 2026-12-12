@@ -27,6 +27,7 @@ jobs:
   test-and-build:
     name: Test and package Phoenix RP 1.0.0
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -65,7 +66,20 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: cd android && gradle connectedDebugAndroidTest; TEST_EXIT=$?; cd ..; mkdir -p android/app/build/diagnostics; adb logcat -d -v threadtime > android/app/build/diagnostics/emulator-logcat.txt; adb shell dumpsys activity processes > android/app/build/diagnostics/emulator-processes.txt; exit "$TEST_EXIT"
+          emulator-boot-timeout-secs: 600
+          script: |
+            set +e
+            cd android
+            timeout --signal=TERM --kill-after=30s 15m gradle --no-daemon connectedDebugAndroidTest
+            TEST_EXIT=$?
+            cd ..
+            mkdir -p android/app/build/diagnostics
+            adb logcat -d -v threadtime > android/app/build/diagnostics/emulator-logcat.txt 2>&1 || true
+            adb shell dumpsys activity processes > android/app/build/diagnostics/emulator-processes.txt 2>&1 || true
+            if [ "$TEST_EXIT" -eq 124 ] || [ "$TEST_EXIT" -eq 137 ]; then
+              echo "::error::Android instrumentation tests exceeded the 15-minute timeout."
+            fi
+            exit "$TEST_EXIT"
 
       - name: Upload Android test diagnostics
         if: always()
