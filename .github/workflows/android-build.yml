@@ -1,4 +1,4 @@
-name: Android debug build
+name: Phoenix RP Android CI
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
       - android-bootstrap
       - fix/android-foundation-room-tests
+      - release/1.0.0-integration
     paths:
       - "android/**"
       - ".github/workflows/android-build.yml"
@@ -60,16 +61,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: |
-            mkdir -p android/app/build/diagnostics
-            adb logcat -c
-            TEST_EXIT=0
-            (cd android && gradle connectedDebugAndroidTest) || TEST_EXIT=$?
-            adb logcat -d -v threadtime > android/app/build/diagnostics/emulator-logcat.txt
-            adb shell dumpsys activity processes > android/app/build/diagnostics/emulator-processes.txt
-            exit "$TEST_EXIT"
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
+          script: cd android && gradle connectedDebugAndroidTest; TEST_EXIT=$?; cd ..; mkdir -p android/app/build/diagnostics; adb logcat -d -v threadtime > android/app/build/diagnostics/emulator-logcat.txt; adb shell dumpsys activity processes > android/app/build/diagnostics/emulator-processes.txt; exit "$TEST_EXIT"
 
       - name: Upload Android test diagnostics
         if: always()
