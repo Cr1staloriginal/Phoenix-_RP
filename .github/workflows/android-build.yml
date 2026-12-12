@@ -26,7 +26,7 @@ permissions:
 jobs:
   test-and-build:
     name: Test and package Phoenix RP 1.0.0
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Checkout repository
