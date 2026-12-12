@@ -11,10 +11,12 @@ interface LocalInferenceEngine {
 }
 
 class LlamaCppEngine : LocalInferenceEngine {
-    override val isAvailable: Boolean get() = nativeLibraryLoaded
+    override val isAvailable: Boolean get() = nativeLibraryLoaded.value
 
     override fun unload() {
-        if (nativeLibraryLoaded) runCatching { nativeRelease() }
+        if (nativeLibraryLoaded.isInitialized() && nativeLibraryLoaded.value) {
+            runCatching { nativeRelease() }
+        }
     }
 
     override suspend fun generate(
@@ -23,7 +25,7 @@ class LlamaCppEngine : LocalInferenceEngine {
         maxTokens: Int
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            check(nativeLibraryLoaded) { "Нативный движок llama.cpp недоступен на этом устройстве." }
+            check(nativeLibraryLoaded.value) { "Нативный движок llama.cpp недоступен на этом устройстве." }
             val roles = request.conversation.map { (fromUser, _) ->
                 if (fromUser) "user" else "assistant"
             }.toTypedArray()
@@ -50,9 +52,13 @@ class LlamaCppEngine : LocalInferenceEngine {
     ): String
 
     companion object {
-        private val nativeLibraryLoaded: Boolean = runCatching {
-            System.loadLibrary("phoenix_llama")
-            true
-        }.getOrDefault(false)
+        // llama.cpp is a large native library. Load it on first actual use,
+        // not while the first screen and Room database are starting.
+        private val nativeLibraryLoaded = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+            runCatching {
+                System.loadLibrary("phoenix_llama")
+                true
+            }.getOrDefault(false)
+        }
     }
 }

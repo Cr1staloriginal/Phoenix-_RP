@@ -46,7 +46,7 @@ std::string format_prompt(
         messages.push_back({roles[i].c_str(), contents[i].c_str()});
     }
 
-    const char * chat_template = llama_model_chat_template(model);
+    const char * chat_template = llama_model_chat_template(model, nullptr);
     size_t total_chars = system_prompt.size();
     for (const auto & content : contents) total_chars += content.size();
     const int32_t capacity = static_cast<int32_t>(
